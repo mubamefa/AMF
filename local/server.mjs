@@ -143,9 +143,24 @@ const server = http.createServer(async (req, res) => {
     const hostHeader = req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1';
     const url = new URL(req.url || '/', `${proto}://${hostHeader}`);
 
-    if (req.method === 'GET' && url.pathname === '/api/health') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true, db: storageBackendMode }));
+    if (
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      (url.pathname === '/api/health' ||
+        url.pathname === '/api/ping' ||
+        url.pathname === '/healthz')
+    ) {
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'cache-control': 'no-store, no-cache, must-revalidate',
+      });
+      if (req.method === 'HEAD') return res.end();
+      return res.end(
+        JSON.stringify({
+          ok: true,
+          db: storageBackendMode,
+          ts: new Date().toISOString(),
+        })
+      );
     }
 
     if (req.method === 'GET' && url.pathname.startsWith('/api/_local_storage/')) {
