@@ -205,8 +205,14 @@ const tryServeStatic = async (req, res, url) => {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const proto = req.headers['x-forwarded-proto'] || 'http';
-    const hostHeader = req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1';
+    const proto =
+      String(req.headers['x-forwarded-proto'] || 'http')
+        .split(',')[0]
+        .trim() || 'http';
+    const hostHeader =
+      String(req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1')
+        .split(',')[0]
+        .trim() || '127.0.0.1';
     const url = new URL(req.url || '/', `${proto}://${hostHeader}`);
 
     if (
@@ -248,13 +254,17 @@ const server = http.createServer(async (req, res) => {
       return res.end(bytes);
     }
 
+    const requestOrigin =
+      url.hostname === 'localhost' || url.hostname === '127.0.0.1'
+        ? String(process.env.SITE_URL || url.origin).replace(/\/+$/, '')
+        : url.origin.replace(/\/+$/, '');
+
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/robots.txt') {
-      const baseOrigin = String(process.env.SITE_URL || url.origin).replace(/\/+$/, '');
       const robotsTxt = [
         'User-agent: *',
         'Allow: /',
         'Disallow: /api/',
-        `Sitemap: ${baseOrigin}/sitemap.xml`,
+        `Sitemap: ${requestOrigin}/sitemap.xml`,
         '',
       ].join('\n');
       res.writeHead(200, {
@@ -266,11 +276,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/sitemap.xml') {
-      const baseOrigin = String(process.env.SITE_URL || url.origin).replace(/\/+$/, '');
       const entries =
         typeof publicSitemapUrls === 'function'
-          ? await publicSitemapUrls(baseOrigin)
-          : [{ loc: `${baseOrigin}/`, changefreq: 'daily', priority: '1.0' }];
+          ? await publicSitemapUrls(requestOrigin)
+          : [{ loc: `${requestOrigin}/`, changefreq: 'daily', priority: '1.0' }];
       const xml =
         '<?xml version="1.0" encoding="UTF-8"?>\n' +
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
