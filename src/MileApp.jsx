@@ -124,7 +124,8 @@ window.fetch = (input, init) =>
       typeof input === 'string' &&
       input.includes('api/') &&
       !input.includes('api/auth/') &&
-      !input.includes('api/domains')
+      !input.includes('api/domains') &&
+      !input.includes('api/store-by-domain')
     )
       showDiag(input, response);
     return response;
@@ -9684,14 +9685,22 @@ function VerifyEmail({ auth, notify, onVerified, logout, nav }) {
     </main>
   );
 }
+const isPlatformHostname = host => {
+  const clean = String(host || '').toLowerCase().replace(/^www\./, '');
+  return (
+    clean === 'localhost' ||
+    clean === '127.0.0.1' ||
+    clean === 'amfforbusiness.ng' ||
+    clean.endsWith('appdeploy.ai') ||
+    clean.endsWith('.devtunnels.ms') ||
+    clean.endsWith('.onrender.com')
+  );
+};
+
 function APIApp() {
   const qs0 = new URLSearchParams(window.location.search);
   const host0 = window.location.hostname;
-  const isPlatformHost0 =
-    host0 === 'localhost' ||
-    host0 === '127.0.0.1' ||
-    host0.endsWith('appdeploy.ai') ||
-    host0.endsWith('.devtunnels.ms');
+  const isPlatformHost0 = isPlatformHostname(host0);
   const queryDomain0 = qs0.get('domain') || '';
   const queryStore0 = qs0.get('store') || '';
   const needsDomainLookup0 = Boolean(
@@ -9732,11 +9741,7 @@ function APIApp() {
     if (qs.get('store') || qs.get('admin') === '1' || window.location.hash === '#admin') return;
     const explicitDomain = qs.get('domain');
     const host = explicitDomain || window.location.hostname;
-    const isPlat =
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host.endsWith('appdeploy.ai') ||
-      host.endsWith('.devtunnels.ms');
+    const isPlat = isPlatformHostname(host);
     if (!explicitDomain && isPlat) return;
 
     fetch('api/store-by-domain?host=' + encodeURIComponent(host))
