@@ -818,11 +818,23 @@ export default function NewStorefront({
   useEffect(() => {
     if (!data?.business?.name || demo) return undefined;
     const prev = document.title;
-    document.title = data.business.name;
+    const metaDesc = document.querySelector?.('meta[name="description"]');
+    const prevDesc = metaDesc?.getAttribute?.('content') || '';
+    const storeName = data.business.name;
+    const siteCfg =
+      data.business.site && typeof data.business.site === 'object'
+        ? data.business.site
+        : {};
+    const storeDesc =
+      String(data.business.tagline || siteCfg.headline || data.business.description || '').trim() ||
+      `Shop ${storeName} online — fast checkout, WhatsApp ordering, and delivery across Nigeria.`;
+    document.title = `${storeName} — Online Store | AMF for Business`;
+    if (metaDesc?.setAttribute) metaDesc.setAttribute('content', storeDesc.slice(0, 160));
     return () => {
       document.title = prev;
+      if (metaDesc?.setAttribute && prevDesc) metaDesc.setAttribute('content', prevDesc);
     };
-  }, [data?.business?.name, demo]);
+  }, [data?.business?.name, data?.business?.tagline, data?.business?.description, data?.business?.site, demo]);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (

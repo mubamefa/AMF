@@ -6986,3 +6986,88 @@ export const weeklyHandler = async (_event: unknown) => {
   }
   return { statusCode: 200 };
 };
+
+const DEFAULT_SEO_TITLE = 'AMF for Business — Launch Your Online Store in Minutes';
+const DEFAULT_SEO_DESC =
+  'Create a fast online storefront in Nigeria with AMF for Business. Accept Paystack, Flutterwave, and bank transfers, take pre-orders, book appointments, and connect your .com.ng domain.';
+
+export const publicSitemapUrls = async (originInput: string) => {
+  const baseOrigin = String(originInput || SITE).replace(/\/+$/, '');
+  const urls: Array<{ loc: string; lastmod?: string; changefreq: string; priority: string }> = [
+    { loc: `${baseOrigin}/`, changefreq: 'daily', priority: '1.0' },
+  ];
+  try {
+    const entries: RecordData[] = [];
+    let next: string | undefined;
+    do {
+      const page = await safeList('registry', { limit: PAGE, nextToken: next });
+      entries.push(...page.items);
+      next = page.nextToken;
+    } while (next && entries.length < 300);
+
+    for (const entry of entries) {
+      const b = await getById(String(entry.businessId || ''));
+      if (!b || !isLive(b) || !b.slug) continue;
+      const lastmod = String(b.updatedAt || entry.createdAt || '').slice(0, 10);
+      urls.push({
+        loc: `${baseOrigin}/?store=${encodeURIComponent(String(b.slug))}`,
+        ...(lastmod && /^\d{4}-\d{2}-\d{2}$/.test(lastmod) ? { lastmod } : {}),
+        changefreq: 'daily',
+        priority: '0.8',
+      });
+    }
+  } catch {
+    // fallback to homepage only on transient error
+  }
+  return urls;
+};
+
+export const seoMetaForRequest = async ({
+  slug,
+  host,
+  origin,
+}: {
+  slug?: string;
+  host?: string;
+  origin?: string;
+}) => {
+  const baseOrigin = String(origin || SITE).replace(/\/+$/, '');
+  try {
+    let b: RecordData | undefined;
+    const cleanSlug = clean(slug, 120).toLowerCase();
+    if (cleanSlug) {
+      b = await firstOf(`bs_${hash(cleanSlug)}`);
+    } else if (host) {
+      const normHost = normalizeDomainName(host);
+      if (normHost) {
+        const ptr = await firstOf(`dm_${hash(normHost)}`);
+        if (ptr) b = await firstOf(`b_${ptr.ref}`);
+      }
+    }
+    if (b && isLive(b)) {
+      const siteCfg = (b.site && typeof b.site === 'object' ? b.site : {}) as RecordData;
+      const name = String(b.name || 'AMF Store').trim();
+      const headline = String(b.tagline || siteCfg.headline || b.description || '').trim();
+      const desc =
+        headline ||
+        `Shop ${name} online — fast checkout, WhatsApp ordering, and delivery across Nigeria.`;
+      const canonical = cleanSlug
+        ? `${baseOrigin}/?store=${encodeURIComponent(String(b.slug || cleanSlug))}`
+        : `${baseOrigin}/`;
+      return {
+        title: `${name} — Online Store | AMF for Business`,
+        description: desc.slice(0, 160),
+        canonical,
+        image: typeof siteCfg.heroImage === 'string' && siteCfg.heroImage.startsWith('http') ? siteCfg.heroImage : '',
+      };
+    }
+  } catch {
+    // fall through to platform default
+  }
+  return {
+    title: DEFAULT_SEO_TITLE,
+    description: DEFAULT_SEO_DESC,
+    canonical: `${baseOrigin}/`,
+    image: '',
+  };
+};

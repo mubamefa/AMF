@@ -45,7 +45,7 @@ registerHooks({
 });
 
 const backendUrl = pathToFileURL(path.resolve(rootDir, 'backend', 'index.ts')).href;
-const { handler } = await import(backendUrl);
+const { handler, publicSitemapUrls, seoMetaForRequest } = await import(backendUrl);
 
 const PORT = Number(
   process.env.PORT || process.env.AMF_API_PORT || process.env.MILE_API_PORT || 3001
@@ -92,7 +92,65 @@ const readBody = req =>
     req.on('error', reject);
   });
 
-const tryServeStatic = async (req, res, pathname) => {
+const escHtml = value =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+const escXml = value =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+
+const applySeoToHtml = (html, meta) => {
+  if (!meta) return html;
+  const title = escHtml(meta.title);
+  const desc = escHtml(meta.description);
+  const canonical = escHtml(meta.canonical);
+  let out = html
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`)
+    .replace(
+      /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="description" content="${desc}" />`
+    )
+    .replace(
+      /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
+      `<link rel="canonical" href="${canonical}" />`
+    )
+    .replace(
+      /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:title" content="${title}" />`
+    )
+    .replace(
+      /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:description" content="${desc}" />`
+    )
+    .replace(
+      /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:url" content="${canonical}" />`
+    )
+    .replace(
+      /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="twitter:title" content="${title}" />`
+    )
+    .replace(
+      /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="twitter:description" content="${desc}" />`
+    );
+  if (meta.image) {
+    const imgTag = `<meta property="og:image" content="${escHtml(meta.image)}" />\n    <meta name="twitter:image" content="${escHtml(meta.image)}" />`;
+    out = out.replace('</head>', `    ${imgTag}\n  </head>`);
+  }
+  return out;
+};
+
+const tryServeStatic = async (req, res, url) => {
+  const pathname = url.pathname;
   if (!fs.existsSync(DIST_INDEX)) return false;
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
 
@@ -124,7 +182,15 @@ const tryServeStatic = async (req, res, pathname) => {
   // Do not fall back to index.html for missing file extensions in /assets
   if (pathname.startsWith('/assets/')) return false;
 
-  const html = await fsp.readFile(DIST_INDEX);
+  let html = await fsp.readFile(DIST_INDEX, 'utf8');
+  if (typeof seoMetaForRequest === 'function') {
+    const meta = await seoMetaForRequest({
+      slug: url.searchParams.get('store') || '',
+      host: url.searchParams.get('domain') || url.hostname || '',
+      origin: url.origin,
+    }).catch(() => null);
+    html = applySeoToHtml(html, meta);
+  }
   res.writeHead(200, {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-cache',
@@ -182,8 +248,49 @@ const server = http.createServer(async (req, res) => {
       return res.end(bytes);
     }
 
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/robots.txt') {
+      const baseOrigin = String(process.env.SITE_URL || url.origin).replace(/\/+$/, '');
+      const robotsTxt = [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /api/',
+        `Sitemap: ${baseOrigin}/sitemap.xml`,
+        '',
+      ].join('\n');
+      res.writeHead(200, {
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'public, max-age=3600',
+      });
+      if (req.method === 'HEAD') return res.end();
+      return res.end(robotsTxt);
+    }
+
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/sitemap.xml') {
+      const baseOrigin = String(process.env.SITE_URL || url.origin).replace(/\/+$/, '');
+      const entries =
+        typeof publicSitemapUrls === 'function'
+          ? await publicSitemapUrls(baseOrigin)
+          : [{ loc: `${baseOrigin}/`, changefreq: 'daily', priority: '1.0' }];
+      const xml =
+        '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+        entries
+          .map(
+            item =>
+              `  <url>\n    <loc>${escXml(item.loc)}</loc>${item.lastmod ? `\n    <lastmod>${escXml(item.lastmod)}</lastmod>` : ''}\n    <changefreq>${escXml(item.changefreq)}</changefreq>\n    <priority>${escXml(item.priority)}</priority>\n  </url>`
+          )
+          .join('\n') +
+        '\n</urlset>\n';
+      res.writeHead(200, {
+        'content-type': 'application/xml; charset=utf-8',
+        'cache-control': 'public, max-age=1800',
+      });
+      if (req.method === 'HEAD') return res.end();
+      return res.end(xml);
+    }
+
     if (!url.pathname.startsWith('/api/')) {
-      const served = await tryServeStatic(req, res, url.pathname);
+      const served = await tryServeStatic(req, res, url);
       if (served) return;
     }
 
