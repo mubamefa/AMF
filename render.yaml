@@ -1,0 +1,49 @@
+services:
+  - type: web
+    name: amf-for-business
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: AMF_ADMIN_KEY
+        sync: false
+      - key: SITE_URL
+        sync: false
+      - key: FLUTTERWAVE_PUBLIC_KEY
+        sync: false
+      - key: FLUTTERWAVE_SECRET_KEY
+        sync: false
+      - key: FLUTTERWAVE_ENCRYPTION_KEY
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: brevo
+      - key: EMAIL_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: WHOGOHOST_API_URL
+        value: https://www.whogohost.com/host/modules/addons/DomainsReseller/api/index.php
+      - key: WHOGOHOST_EMAIL
+        sync: false
+      - key: WHOGOHOST_API_KEY
+        sync: false
+      - key: WHOGOHOST_NS1
+        value: ns1.whogohost.com
+      - key: WHOGOHOST_NS2
+        value: ns2.whogohost.com
+      - key: WHOGOHOST_SANDBOX
+        value: "false"
+      - key: AMF_CUSTOM_DOMAIN_CNAME
+        value: amfforbusiness.ng
+      - key: AMF_BANK_NAME
+        sync: false
+      - key: AMF_BANK_ACCOUNT_NAME
+        sync: false
+      - key: AMF_BANK_ACCOUNT_NUMBER
+        sync: false

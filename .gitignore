@@ -1,0 +1,21 @@
+# Environment secrets (NEVER commit real API keys to GitHub)
+.env
+.env.*
+!.env.example
+
+# Dependencies & build output
+node_modules/
+dist/
+
+# Local SQLite database & uploaded test files
+.local-data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

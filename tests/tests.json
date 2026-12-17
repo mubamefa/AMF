@@ -1,0 +1,43 @@
+[
+  {
+    "name": "Sign up, log out and log back in",
+    "sanity": true,
+    "viewport": "desktop",
+    "covers": ["signup", "login"],
+    "description": "A new owner signs up with a unique email, logs out, then logs back in with the same email and password.",
+    "steps": [
+      "Open the MILE site and go to Sign up",
+      "Create an account with a brand new email, a password and a business name",
+      "Finish the setup steps until the dashboard opens",
+      "Log out",
+      "Open Log in and sign in with the same email and password"
+    ],
+    "expected": "Login succeeds and the business dashboard opens. The message 'Unable to log in' never appears."
+  },
+  {
+    "name": "Every dashboard tab loads",
+    "sanity": true,
+    "viewport": "desktop",
+    "covers": ["dashboard", "orders", "marketing", "customers", "settings"],
+    "description": "After signing in, each tab in the business dashboard opens without an error message.",
+    "steps": [
+      "Sign up or log in as a business owner",
+      "Open each dashboard tab in turn: Overview, Products, Orders, Customers, Marketing, Delivery, Reports, Staff, Settings and Billing & plan",
+      "Note any message that says 'Could not load' or any error box at the bottom of the screen"
+    ],
+    "expected": "No tab shows 'Could not load'. Empty tabs show an empty-state message instead."
+  },
+  {
+    "name": "Add a product and a discount code",
+    "sanity": true,
+    "viewport": "desktop",
+    "covers": ["products", "discount codes"],
+    "description": "An owner adds a product and creates a fixed amount discount code.",
+    "steps": [
+      "Sign in as a business owner",
+      "Open Products and add a product with a name, a price and a stock number",
+      "Open Marketing and create a discount code with the type Fixed amount"
+    ],
+    "expected": "The product and the discount code both appear in their lists."
+  }
+]

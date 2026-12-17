@@ -1,0 +1,14 @@
+[
+  {
+    "name": "daily-housekeeping",
+    "cron": "0 6 * * *",
+    "handler": "dailyHandler",
+    "timezone": "Africa/Lagos"
+  },
+  {
+    "name": "weekly-report",
+    "cron": "0 8 * * 1",
+    "handler": "weeklyHandler",
+    "timezone": "Africa/Lagos"
+  }
+]
