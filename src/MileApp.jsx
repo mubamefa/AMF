@@ -9703,13 +9703,6 @@ function APIApp() {
   const isPlatformHost0 = isPlatformHostname(host0);
   const queryDomain0 = qs0.get('domain') || '';
   const queryStore0 = qs0.get('store') || '';
-  const needsDomainLookup0 = Boolean(
-    queryDomain0 ||
-      (!queryStore0 &&
-        qs0.get('admin') !== '1' &&
-        window.location.hash !== '#admin' &&
-        !isPlatformHost0)
-  );
 
   const [hostSlug, setHostSlug] = useState('');
   const [hostDomainError, setHostDomainError] = useState('');
@@ -9720,7 +9713,6 @@ function APIApp() {
       if (queryStore0) return 'public-store';
       if (qs0.get('admin') === '1' || window.location.hash === '#admin')
         return 'platform-admin';
-      if (needsDomainLookup0) return 'resolving-store';
       return 'home';
     }),
     [, setPricingVersion] = useState(0),
@@ -10026,7 +10018,7 @@ function APIApp() {
         setAuth({ token: t, expiresAt: exp, ...out });
         setTemplate(out.business?.template || 'fashion-clothing-editorial');
         setRoute(current =>
-          ['public-store', 'resolving-store', 'domain-error', 'platform-admin'].includes(current)
+          ['public-store', 'domain-error', 'platform-admin'].includes(current)
             ? current
             : !out.business
               ? 'home'
@@ -10193,10 +10185,6 @@ function APIApp() {
           setSelected={setSelected}
         />
       )
-    ) : route === 'resolving-store' ? (
-      <main className='mile-store'>
-        <div className='mile-loading'>Opening storefront…</div>
-      </main>
     ) : route === 'domain-error' ? (
       <main className='mile-store'>
         <section className='mile-empty'>
@@ -10270,7 +10258,6 @@ function APIApp() {
         'onboarding',
         'platform-admin',
         'public-store',
-        'resolving-store',
         'domain-error',
         'templates',
       ].includes(route) && (
