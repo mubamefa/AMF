@@ -777,6 +777,54 @@ const SITE = (
   process.env.RENDER_EXTERNAL_URL ||
   'http://localhost:5173'
 ).replace(/\/+$/, '');
+const PLATFORM_ROOT_DOMAIN = (() => {
+  const envRoot = clean(process.env.AMF_ROOT_DOMAIN, 140)
+    .toLowerCase()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^www\./i, '')
+    .split('/')[0];
+  if (envRoot && envRoot !== 'localhost' && envRoot !== '127.0.0.1') return envRoot;
+  try {
+    const h = new URL(SITE).hostname.toLowerCase().replace(/^www\./, '');
+    if (
+      h &&
+      h !== 'localhost' &&
+      h !== '127.0.0.1' &&
+      !h.endsWith('.onrender.com') &&
+      !h.endsWith('.devtunnels.ms') &&
+      !h.endsWith('appdeploy.ai')
+    ) {
+      return h;
+    }
+  } catch {
+    // ignore
+  }
+  return 'amfforbusiness.ng';
+})();
+const RESERVED_SUBDOMAINS = new Set([
+  'www',
+  'api',
+  'admin',
+  'mail',
+  'ftp',
+  'smtp',
+  'support',
+]);
+const subdomainSlugOf = (hostInput: unknown): string => {
+  const host = normalizeDomainName(hostInput);
+  if (!host || !host.endsWith(`.${PLATFORM_ROOT_DOMAIN}`)) return '';
+  const sub = host.slice(0, -(`.${PLATFORM_ROOT_DOMAIN}`).length);
+  if (!sub || sub.includes('.') || RESERVED_SUBDOMAINS.has(sub)) return '';
+  return sub;
+};
+const isPlatformSubdomainReady = (): boolean => {
+  try {
+    const h = new URL(SITE).hostname.toLowerCase().replace(/^www\./, '');
+    return h === PLATFORM_ROOT_DOMAIN || h.endsWith(`.${PLATFORM_ROOT_DOMAIN}`);
+  } catch {
+    return false;
+  }
+};
 const esc = (value: unknown) =>
   String(value ?? '')
     .split('&')
@@ -1597,10 +1645,16 @@ const platformBankDetails = async () => ({
     (await safeSecret('AMF_BANK_ACCOUNT_NAME')) || 'AMF for Business Ltd',
   accountNumber: (await safeSecret('AMF_BANK_ACCOUNT_NUMBER')) || '0123456789',
 });
-const storeCustomerUrl = (business: RecordData) =>
-  business?.customDomain
-    ? `https://${normalizeDomainName(business.customDomain)}`
-    : `${SITE}/?store=${encodeURIComponent(String(business?.slug || ''))}`;
+const storeCustomerUrl = (business: RecordData) => {
+  if (business?.customDomain) {
+    return `https://${normalizeDomainName(business.customDomain)}`;
+  }
+  const slug = String(business?.slug || '').trim().toLowerCase();
+  if (!slug) return SITE;
+  return isPlatformSubdomainReady()
+    ? `https://${slug}.${PLATFORM_ROOT_DOMAIN}`
+    : `${SITE}/?store=${encodeURIComponent(slug)}`;
+};
 
 const getWhoGoHostConfig = async (): Promise<WhoGoHostConfig> => {
   let stored: RecordData | undefined;
@@ -4243,6 +4297,12 @@ export const handler = router(withErrors({
       const pointer = await firstOf(`dm_${hash(host)}`);
       let b = pointer ? await firstOf(`b_${pointer.ref}`) : undefined;
       if (!b) {
+        const subSlug = subdomainSlugOf(host);
+        if (subSlug) {
+          b = await find('businesses', 'slug', subSlug);
+        }
+      }
+      if (!b) {
         // Fallback lookup for legacy domain orders/requests not yet indexed into dm_
         const orders = await listAllDomainOrders(300);
         const matchOrder = orders.find(
@@ -5008,7 +5068,7 @@ export const handler = router(withErrors({
                 ['Storefront Name', String(result.business.name)],
                 ['Plan', String(result.business.plan || 'Starter')],
                 ['Live Store URL', storeCustomerUrl(next)],
-                ...(next.customDomain ? [['AMF Direct URL', `${SITE}/?store=${String(result.business.slug || '')}`] as [string, string]] : []),
+                ...(next.customDomain ? [['AMF Subdomain URL', `https://${String(result.business.slug || '')}.${PLATFORM_ROOT_DOMAIN}`] as [string, string]] : []),
               ],
               esc
             )}`,
@@ -5456,7 +5516,7 @@ export const handler = router(withErrors({
             brandTitle: String(r.business.name || 'AMF Store'),
             cta: {
               label: `Visit ${r.business.name}`,
-              url: `${SITE}/?store=${encodeURIComponent(String(r.business.slug || ''))}`,
+              url: storeCustomerUrl(r.business),
             },
           }
         );
@@ -6054,7 +6114,7 @@ export const handler = router(withErrors({
               brandTitle: String(r.business.name || 'AMF Store'),
               cta: {
                 label: `Visit ${r.business.name}`,
-                url: `${SITE}/?store=${encodeURIComponent(String(r.business.slug || ''))}`,
+                url: storeCustomerUrl(r.business),
               },
             }
           );
@@ -6993,32 +7053,30 @@ const DEFAULT_SEO_DESC =
 
 export const publicSitemapUrls = async (originInput: string) => {
   const baseOrigin = String(originInput || SITE).replace(/\/+$/, '');
+  let originHost = '';
+  try {
+    originHost = new URL(baseOrigin).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    originHost = '';
+  }
+  const hostSlug = subdomainSlugOf(originHost);
+  if (hostSlug) {
+    const subBiz = await find('businesses', 'slug', hostSlug).catch(() => undefined);
+    if (subBiz && isLive(subBiz)) {
+      const lastmod = String(subBiz.updatedAt || '').slice(0, 10);
+      return [
+        {
+          loc: `${baseOrigin}/`,
+          ...(lastmod && /^\d{4}-\d{2}-\d{2}$/.test(lastmod) ? { lastmod } : {}),
+          changefreq: 'daily',
+          priority: '1.0',
+        },
+      ];
+    }
+  }
   const urls: Array<{ loc: string; lastmod?: string; changefreq: string; priority: string }> = [
     { loc: `${baseOrigin}/`, changefreq: 'daily', priority: '1.0' },
   ];
-  try {
-    const entries: RecordData[] = [];
-    let next: string | undefined;
-    do {
-      const page = await safeList('registry', { limit: PAGE, nextToken: next });
-      entries.push(...page.items);
-      next = page.nextToken;
-    } while (next && entries.length < 300);
-
-    for (const entry of entries) {
-      const b = await getById(String(entry.businessId || ''));
-      if (!b || !isLive(b) || !b.slug) continue;
-      const lastmod = String(b.updatedAt || entry.createdAt || '').slice(0, 10);
-      urls.push({
-        loc: `${baseOrigin}/?store=${encodeURIComponent(String(b.slug))}`,
-        ...(lastmod && /^\d{4}-\d{2}-\d{2}$/.test(lastmod) ? { lastmod } : {}),
-        changefreq: 'daily',
-        priority: '0.8',
-      });
-    }
-  } catch {
-    // fallback to homepage only on transient error
-  }
   return urls;
 };
 
@@ -7035,8 +7093,10 @@ export const seoMetaForRequest = async ({
   try {
     let b: RecordData | undefined;
     const cleanSlug = clean(slug, 120).toLowerCase();
-    if (cleanSlug) {
-      b = await firstOf(`bs_${hash(cleanSlug)}`);
+    const hostSubSlug = !cleanSlug && host ? subdomainSlugOf(host) : '';
+    const resolvedSlug = cleanSlug || hostSubSlug;
+    if (resolvedSlug) {
+      b = await firstOf(`bs_${hash(resolvedSlug)}`);
     } else if (host) {
       const normHost = normalizeDomainName(host);
       if (normHost) {

@@ -425,8 +425,49 @@ const templateName = id =>
 const money = n => '₦' + Number(n).toLocaleString('en-NG');
 // AMF for Business support contacts, shown on the website.
 const MILE_SUPPORT = { whatsapp: '', telegram: '' };
-const fallbackStoreLink = slug =>
+const AMF_ROOT_HOST = 'amfforbusiness.ng';
+const RESERVED_SUBDOMAINS = new Set([
+  'www',
+  'api',
+  'admin',
+  'mail',
+  'ftp',
+  'smtp',
+  'support',
+]);
+const isAmfHost = (host = window.location.hostname) => {
+  const h = String(host || '')
+    .toLowerCase()
+    .replace(/^www\./, '')
+    .split(':')[0];
+  return h === AMF_ROOT_HOST || h.endsWith('.' + AMF_ROOT_HOST);
+};
+const subdomainSlugFromHost = host => {
+  const clean = String(host || '')
+    .toLowerCase()
+    .replace(/^www\./, '')
+    .split(':')[0];
+  if (!clean.endsWith('.' + AMF_ROOT_HOST)) return '';
+  const sub = clean.slice(0, -('.' + AMF_ROOT_HOST).length);
+  if (!sub || sub.includes('.') || RESERVED_SUBDOMAINS.has(sub)) return '';
+  return sub;
+};
+const isLiveBusiness = b =>
+  Boolean(
+    b &&
+      b.onboardingComplete &&
+      b.published &&
+      !b.adminPaused &&
+      b.paymentStatus === 'active'
+  );
+const sameOriginStorePreview = slug =>
   window.location.origin + window.location.pathname + '?store=' + slug;
+const fallbackStoreLink = slug => {
+  const clean = String(slug || '').trim().toLowerCase();
+  if (!clean) return window.location.origin + window.location.pathname;
+  if (isAmfHost()) return `https://${clean}.${AMF_ROOT_HOST}`;
+  return window.location.origin + window.location.pathname + '?store=' + clean;
+};
 const domainPreviewLink = customDomain => {
   const dom = String(customDomain || '')
     .trim()
@@ -5148,9 +5189,11 @@ function Builder({ template, notify, auth, setBusiness, nav }) {
               type="button"
               onClick={() =>
                 window.open(
-                  auth.business.customDomain
-                    ? domainPreviewLink(auth.business.customDomain)
-                    : fallbackStoreLink(auth.business.slug),
+                  isLiveBusiness(auth.business)
+                    ? storeLink(auth.business.slug, auth.business.customDomain)
+                    : auth.business.customDomain
+                      ? domainPreviewLink(auth.business.customDomain)
+                      : sameOriginStorePreview(auth.business.slug),
                   '_blank'
                 )
               }
@@ -6214,12 +6257,12 @@ function Readiness({ auth, notify }) {
       .then(setItems)
       .catch(e => notify(e.message));
   }, [auth]);
-  const link = auth.business.customDomain
-    ? storeLink(auth.business.slug, auth.business.customDomain)
-    : fallbackStoreLink(auth.business.slug);
-  const openUrl = auth.business.customDomain
-    ? domainPreviewLink(auth.business.customDomain)
-    : fallbackStoreLink(auth.business.slug);
+  const link = storeLink(auth.business.slug, auth.business.customDomain);
+  const openUrl = isLiveBusiness(auth.business)
+    ? link
+    : auth.business.customDomain
+      ? domainPreviewLink(auth.business.customDomain)
+      : sameOriginStorePreview(auth.business.slug);
   return (
     <div className='storeForm'>
       <h3>Preview before you publish</h3>
@@ -9703,14 +9746,15 @@ function APIApp() {
   const isPlatformHost0 = isPlatformHostname(host0);
   const queryDomain0 = qs0.get('domain') || '';
   const queryStore0 = qs0.get('store') || '';
+  const subSlug0 = !queryStore0 && !queryDomain0 ? subdomainSlugFromHost(host0) : '';
 
-  const [hostSlug, setHostSlug] = useState('');
+  const [hostSlug, setHostSlug] = useState(subSlug0);
   const [hostDomainError, setHostDomainError] = useState('');
   const [customHostDomain, setCustomHostDomain] = useState(() =>
-    queryDomain0 ? queryDomain0 : !isPlatformHost0 ? host0 : ''
+    queryDomain0 ? queryDomain0 : subSlug0 ? host0 : !isPlatformHost0 ? host0 : ''
   );
   const [route, setRoute] = useState(() => {
-      if (queryStore0) return 'public-store';
+      if (queryStore0 || subSlug0) return 'public-store';
       if (qs0.get('admin') === '1' || window.location.hash === '#admin')
         return 'platform-admin';
       return 'home';
@@ -9734,7 +9778,7 @@ function APIApp() {
     const explicitDomain = qs.get('domain');
     const host = explicitDomain || window.location.hostname;
     const isPlat = isPlatformHostname(host);
-    if (!explicitDomain && isPlat) return;
+    if (!explicitDomain && (isPlat || subdomainSlugFromHost(host))) return;
 
     fetch('api/store-by-domain?host=' + encodeURIComponent(host))
       .then(response => response.json().then(out => ({ ok: response.ok, status: response.status, out })).catch(() => ({ ok: false, status: response.status, out: null })))
@@ -10202,24 +10246,18 @@ function APIApp() {
         </section>
       </main>
     ) : route === 'public-store' ? (
-      !authReady ? (
-        <main className='mile-store'>
-          <div className='mile-loading'>Opening the store…</div>
-        </main>
-      ) : (
-        <NewStorefront
-          cart={cart}
-          add={add}
-          setCart={setCart}
-          nav={nav}
-          setOrders={setOrders}
-          notify={notify}
-          slug={publicSlug}
-          customHostDomain={customHostDomain}
-          isOwner={!!auth}
-          token={auth?.token}
-        />
-      )
+      <NewStorefront
+        cart={cart}
+        add={add}
+        setCart={setCart}
+        nav={nav}
+        setOrders={setOrders}
+        notify={notify}
+        slug={publicSlug}
+        customHostDomain={customHostDomain}
+        isOwner={!!auth}
+        token={auth?.token}
+      />
     ) : route === 'platform-admin' ? (
       <PlatformAdmin
         auth={auth}

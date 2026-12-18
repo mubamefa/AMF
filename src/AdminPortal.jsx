@@ -32,11 +32,20 @@ import {
 } from 'lucide-react';
 import './AdminPortal.css';
 
+const AMF_ROOT_HOST = 'amfforbusiness.ng';
 const money = n => '₦' + Number(n || 0).toLocaleString('en-NG');
-const storeLink = (slug, customDomain = '') =>
-  customDomain
-    ? `${window.location.origin}${window.location.pathname}?domain=${encodeURIComponent(customDomain)}`
-    : `${window.location.origin}${window.location.pathname}?store=${slug}`;
+const storeLink = (slug, customDomain = '') => {
+  const dom = String(customDomain || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^www\./i, '');
+  if (dom) return `https://${dom}`;
+  const h = window.location.hostname.toLowerCase().replace(/^www\./, '').split(':')[0];
+  if (h === AMF_ROOT_HOST || h.endsWith('.' + AMF_ROOT_HOST)) {
+    return `https://${slug}.${AMF_ROOT_HOST}`;
+  }
+  return `${window.location.origin}${window.location.pathname}?store=${slug}`;
+};
 
 const apiRequest = async (method, path, token, body) => {
   const response = await fetch(path, {
@@ -1188,7 +1197,7 @@ export default function AdminPortal({ auth, nav, onAuth, logout, onPricingUpdate
                                     target='_blank'
                                     rel='noreferrer'
                                   >
-                                    ?store={row.slug} <ArrowUpRight size={12} />
+                                    {row.customDomain || `${row.slug}.amfforbusiness.ng`} <ArrowUpRight size={12} />
                                   </a>
                                 ) : (
                                   `${row.slug}.amfforbusiness.ng`
@@ -1460,7 +1469,7 @@ export default function AdminPortal({ auth, nav, onAuth, logout, onPricingUpdate
                                   target='_blank'
                                   rel='noreferrer'
                                 >
-                                  ?store={row.slug} <ArrowUpRight size={12} />
+                                  {row.customDomain || `${row.slug}.amfforbusiness.ng`} <ArrowUpRight size={12} />
                                 </a>
                               ) : (
                                 `${row.slug}.amfforbusiness.ng`

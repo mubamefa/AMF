@@ -974,11 +974,7 @@ export default function NewStorefront({
       </main>
     );
   if (!data)
-    return (
-      <main className="mile-store">
-        <div className="mile-loading">Opening the store…</div>
-      </main>
-    );
+    return <main className="mile-store" aria-busy="true" />;
 
   const business = data.business;
   const themeId = previewDesign?.id || business.template || 'fashion-clothing-editorial';
