@@ -203,6 +203,18 @@ export default function FaqBot({ route = 'home', auth = null, storeSlug = '', no
     }
   };
 
+  if (
+    [
+      'public-store',
+      'store',
+      'demo',
+      'domain-error',
+      'platform-admin',
+    ].includes(route)
+  ) {
+    return null;
+  }
+
   return (
     <>
       <button

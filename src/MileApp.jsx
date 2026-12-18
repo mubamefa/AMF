@@ -10317,16 +10317,26 @@ function APIApp() {
           message='Hello AMF for Business, I have a question about building my store.'
         />
       )}
-      <FaqBot
-        route={route}
-        auth={auth}
-        storeSlug={
-          route === 'public-store' || route === 'store'
-            ? publicSlug || hostSlug || auth?.business?.slug || ''
-            : ''
-        }
-        notify={notify}
-      />
+      {[
+        'home',
+        'templates',
+        'pricing',
+        'features',
+        'about',
+        'contact',
+        'login',
+        'signup',
+        'verify-email',
+        'onboarding',
+        'dashboard',
+      ].includes(route) && (
+        <FaqBot
+          route={route}
+          auth={auth}
+          storeSlug={auth?.business?.slug || ''}
+          notify={notify}
+        />
+      )}
       <style>{homeCss + siteCss + libCss + dashCss}</style>
       {toast && <div className="toast">✓ {toast}</div>}
     </>
