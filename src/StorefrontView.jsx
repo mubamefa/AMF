@@ -30,6 +30,7 @@ import {
   NOTICE_MODAL_TEMPLATES,
   cssColorForName,
 } from './storeExtras';
+import FancyNoticeModal from './NoticeModalCard';
 
 const money = value => '₦' + Number(value || 0).toLocaleString('en-NG');
 const onlyDigits = value =>
@@ -2508,99 +2509,13 @@ export default function StorefrontView({
         </div>
       )}
       {showNoticeModal && activeNoticeModal && activeNoticeTpl && (
-        <div
-          role='dialog'
-          aria-modal='true'
-          aria-label={activeNoticeModal.title}
-          onClick={dismissNoticeModal}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 9998,
-            background: 'rgba(15, 23, 42, 0.58)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-          }}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: 460,
-              borderRadius: 16,
-              overflow: 'hidden',
-              background: '#fff',
-              border: `1px solid ${activeNoticeTpl.accentBorder}`,
-              boxShadow: '0 24px 56px rgba(15, 23, 42, 0.28)',
-              position: 'relative',
-            }}
-          >
-            <div style={{ background: activeNoticeTpl.headerBg, color: '#fff', padding: '20px 22px', position: 'relative' }}>
-              <button
-                type='button'
-                aria-label='Close notification'
-                onClick={dismissNoticeModal}
-                style={{
-                  position: 'absolute',
-                  top: 12,
-                  right: 12,
-                  border: 0,
-                  background: 'rgba(255,255,255,0.18)',
-                  color: '#fff',
-                  borderRadius: 999,
-                  width: 30,
-                  height: 30,
-                  display: 'grid',
-                  placeItems: 'center',
-                  cursor: 'pointer',
-                }}
-              >
-                <X size={16} />
-              </button>
-              <span
-                style={{
-                  display: 'inline-block',
-                  fontSize: 10.5,
-                  fontWeight: 700,
-                  letterSpacing: '0.12em',
-                  padding: '3px 9px',
-                  borderRadius: 999,
-                  background: 'rgba(255,255,255,0.2)',
-                  color: '#fff',
-                  marginBottom: 8,
-                }}
-              >
-                {(activeNoticeModal.badge || activeNoticeTpl.badge).toUpperCase()}
-              </span>
-              <h2 style={{ margin: 0, fontSize: 22, color: '#fff', paddingRight: 28 }}>
-                {activeNoticeModal.title}
-              </h2>
-            </div>
-            <div style={{ padding: '20px 22px', display: 'grid', gap: 16 }}>
-              <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.6, color: '#334155' }}>
-                {activeNoticeModal.message}
-              </p>
-              <button
-                type='button'
-                onClick={dismissNoticeModal}
-                style={{
-                  background: activeNoticeTpl.buttonBg,
-                  color: '#fff',
-                  border: 0,
-                  borderRadius: btnRadius || '10px',
-                  padding: '12px 20px',
-                  fontWeight: 700,
-                  fontSize: 13.5,
-                  cursor: 'pointer',
-                }}
-              >
-                {activeNoticeModal.ctaLabel}
-              </button>
-            </div>
-          </div>
-        </div>
+        <FancyNoticeModal
+          modal={activeNoticeModal}
+          brandName={brandName}
+          fontSerif={fontStyles?.serif}
+          buttonRadius={btnRadius || '12px'}
+          onClose={dismissNoticeModal}
+        />
       )}
     </main>
   );

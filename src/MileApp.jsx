@@ -11,6 +11,7 @@ import NewStorefront, {
 import BusinessSetup from './BusinessSetup';
 import AdminPortal from './AdminPortal';
 import FaqBot from './FaqBot';
+import { NoticeModalCard } from './NoticeModalCard';
 import {
   COLOR_CHOICES,
   cssColorForName,
@@ -2474,27 +2475,42 @@ function Staff({ notify, auth }) {
 function Reports({ notify, auth }) {
   const [days, setDays] = useState(30),
     [data, setData] = useState(null),
+    [err, setErr] = useState(''),
     [loading, setLoading] = useState(true);
   useEffect(() => {
     if (!auth) return;
     setLoading(true);
+    setErr('');
     fetch(`api/reports?days=${days}`, {
       headers: { authorization: `Bearer ${auth.token}` },
     })
-      .then(r => r.json())
-      .then(setData)
-      .catch(() => notify('Could not load reports'))
+      .then(r => r.json().then(d => ({ ok: r.ok, d })))
+      .then(({ ok, d }) => {
+        if (!ok || d?.error) {
+          setErr(d?.error || 'Could not load reports');
+          return;
+        }
+        setData(d);
+      })
+      .catch(() => setErr('Could not load reports'))
       .finally(() => setLoading(false));
   }, [auth, days]);
   if (loading && !data) return <p className="integration">Loading reports…</p>;
-  if (!data) return null;
+  if (err && !data) return <p className="authError">{err}</p>;
+  if (!data) return <p className="integration">No report data available yet.</p>;
+  const totals = data.totals || { revenue: 0, orders: 0, discounts: 0 };
+  const prev = data.prev || { revenue: 0, orders: 0 };
+  const series = Array.isArray(data.series) ? data.series : [];
+  const topProducts = Array.isArray(data.topProducts) ? data.topProducts : [];
+  const byState = Array.isArray(data.byState) ? data.byState : [];
+  const byStatus = Array.isArray(data.byStatus) ? data.byStatus : [];
   let change = p =>
-      data.prev[p]
-        ? Math.round(((data.totals[p] - data.prev[p]) / data.prev[p]) * 100)
+      prev[p]
+        ? Math.round(((totals[p] - prev[p]) / prev[p]) * 100)
         : null,
     rc = change('revenue'),
     oc = change('orders'),
-    max = Math.max(1, ...data.series.map(x => x.revenue));
+    max = Math.max(1, ...series.map(x => Number(x.revenue || 0)));
   return (
     <div className="manage reports">
       <div className="manageHead">
@@ -2531,26 +2547,26 @@ function Reports({ notify, auth }) {
       <div className="statGrid">
         <Stat
           title="Revenue"
-          value={money(data.totals.revenue)}
+          value={money(totals.revenue)}
           up={rc !== null ? (rc >= 0 ? '+' : '') + rc + '%' : null}
         />
         <Stat
           title="Orders"
-          value={data.totals.orders}
+          value={totals.orders}
           up={oc !== null ? (oc >= 0 ? '+' : '') + oc + '%' : null}
         />
-        <Stat title="Discounts given" value={money(data.totals.discounts)} />
-        <Stat title="New customers" value={data.newCustomers} />
-        <Stat title="Repeat customers" value={data.repeatCustomers} />
+        <Stat title="Discounts given" value={money(totals.discounts)} />
+        <Stat title="New customers" value={data.newCustomers || 0} />
+        <Stat title="Repeat customers" value={data.repeatCustomers || 0} />
       </div>
       <div className="reportChart">
         <b>Revenue by day</b>
         <div className="bars">
-          {data.series.map(x => (
+          {series.map(x => (
             <span
               key={x.day}
               title={x.day + ' · ' + money(x.revenue)}
-              style={{ height: 6 + (94 * x.revenue) / max + '%' }}
+              style={{ height: 6 + (94 * Number(x.revenue || 0)) / max + '%' }}
             />
           ))}
         </div>
@@ -2558,9 +2574,9 @@ function Reports({ notify, auth }) {
       <div className="reportCols">
         <div>
           <b>Top products</b>
-          {data.topProducts.length ? (
+          {topProducts.length ? (
             <ul>
-              {data.topProducts.map(p => (
+              {topProducts.map(p => (
                 <li key={p.name}>
                   <span>{p.name}</span>
                   <em>
@@ -2575,9 +2591,9 @@ function Reports({ notify, auth }) {
         </div>
         <div>
           <b>Sales by state</b>
-          {data.byState.length ? (
+          {byState.length ? (
             <ul>
-              {data.byState.map(s => (
+              {byState.map(s => (
                 <li key={s.state}>
                   <span>{s.state}</span>
                   <em>
@@ -2592,9 +2608,9 @@ function Reports({ notify, auth }) {
         </div>
         <div>
           <b>Orders by status</b>
-          {data.byStatus.length ? (
+          {byStatus.length ? (
             <ul>
-              {data.byStatus.map(s => (
+              {byStatus.map(s => (
                 <li key={s.status}>
                   <span>{s.status}</span>
                   <em>{s.count}</em>
@@ -2606,91 +2622,6 @@ function Reports({ notify, auth }) {
           )}
         </div>
       </div>
-      {modalPreviewOpen && (
-        <Modal title={`Modal Preview · ${activeModalTpl.name}`} close={() => setModalPreviewOpen(false)}>
-          <div style={{ display: 'grid', gap: 14 }}>
-            <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>
-              This is how shoppers see your {activeModalTpl.name.toLowerCase()} when they open your storefront.
-            </p>
-            <div
-              style={{
-                borderRadius: 16,
-                overflow: 'hidden',
-                border: `1px solid ${activeModalTpl.accentBorder}`,
-                boxShadow: '0 20px 44px rgba(15, 23, 42, 0.16)',
-                background: '#fff',
-              }}
-            >
-              <div style={{ background: activeModalTpl.headerBg, color: '#fff', padding: '18px 20px' }}>
-                <span
-                  style={{
-                    display: 'inline-block',
-                    fontSize: 10.5,
-                    fontWeight: 700,
-                    letterSpacing: '0.12em',
-                    padding: '3px 9px',
-                    borderRadius: 999,
-                    background: 'rgba(255,255,255,0.2)',
-                    color: '#fff',
-                    marginBottom: 8,
-                  }}
-                >
-                  {(noticeModal.badge || activeModalTpl.badge).toUpperCase()}
-                </span>
-                <h3 style={{ margin: 0, fontSize: 20, color: '#fff', fontFamily: activeFonts.serif }}>
-                  {noticeModal.title || activeModalTpl.defaultTitle}
-                </h3>
-              </div>
-              <div style={{ padding: '18px 20px', display: 'grid', gap: 14 }}>
-                <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: '#334155' }}>
-                  {noticeModal.message || activeModalTpl.defaultMessage}
-                </p>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <button
-                    type="button"
-                    style={{
-                      background: activeModalTpl.buttonBg,
-                      color: '#fff',
-                      border: 0,
-                      borderRadius: previewRadius,
-                      padding: '10px 18px',
-                      fontWeight: 700,
-                      fontSize: 13,
-                      cursor: 'pointer',
-                    }}
-                    onClick={() => setModalPreviewOpen(false)}
-                  >
-                    {noticeModal.ctaLabel || activeModalTpl.defaultCta}
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary mini"
-                    onClick={() => {
-                      updateNoticeModal({ enabled: true });
-                      setModalPreviewOpen(false);
-                      notify('Modal enabled — click Save changes to publish');
-                    }}
-                  >
-                    Use this modal
-                  </button>
-                </div>
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {Object.values(NOTICE_MODAL_TEMPLATES).map(tpl => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  className={noticeModal.template === tpl.id ? 'primary mini' : 'secondary mini'}
-                  onClick={() => pickNoticeTemplate(tpl.id)}
-                >
-                  {tpl.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        </Modal>
-      )}
     </div>
   );
 }
@@ -5431,7 +5362,7 @@ function Builder({ template, notify, auth, setBusiness, nav }) {
         )}
       </div>
       <div className="builderPreview">
-        <div>
+        <div className="builderPreviewBar">
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
             <button
               type="button"
@@ -5618,73 +5549,6 @@ function Builder({ template, notify, auth, setBusiness, nav }) {
       {modalPreviewOpen && (
         <Modal title={`Modal Preview · ${activeModalTpl.name}`} close={() => setModalPreviewOpen(false)}>
           <div style={{ display: 'grid', gap: 14 }}>
-            <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>
-              This is how shoppers see your {activeModalTpl.name.toLowerCase()} when they open your storefront.
-            </p>
-            <div
-              style={{
-                borderRadius: 16,
-                overflow: 'hidden',
-                border: `1px solid ${activeModalTpl.accentBorder}`,
-                boxShadow: '0 20px 44px rgba(15, 23, 42, 0.16)',
-                background: '#fff',
-              }}
-            >
-              <div style={{ background: activeModalTpl.headerBg, color: '#fff', padding: '18px 20px' }}>
-                <span
-                  style={{
-                    display: 'inline-block',
-                    fontSize: 10.5,
-                    fontWeight: 700,
-                    letterSpacing: '0.12em',
-                    padding: '3px 9px',
-                    borderRadius: 999,
-                    background: 'rgba(255,255,255,0.2)',
-                    color: '#fff',
-                    marginBottom: 8,
-                  }}
-                >
-                  {(noticeModal.badge || activeModalTpl.badge).toUpperCase()}
-                </span>
-                <h3 style={{ margin: 0, fontSize: 20, color: '#fff', fontFamily: activeFonts.serif }}>
-                  {noticeModal.title || activeModalTpl.defaultTitle}
-                </h3>
-              </div>
-              <div style={{ padding: '18px 20px', display: 'grid', gap: 14 }}>
-                <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: '#334155' }}>
-                  {noticeModal.message || activeModalTpl.defaultMessage}
-                </p>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <button
-                    type="button"
-                    style={{
-                      background: activeModalTpl.buttonBg,
-                      color: '#fff',
-                      border: 0,
-                      borderRadius: previewRadius,
-                      padding: '10px 18px',
-                      fontWeight: 700,
-                      fontSize: 13,
-                      cursor: 'pointer',
-                    }}
-                    onClick={() => setModalPreviewOpen(false)}
-                  >
-                    {noticeModal.ctaLabel || activeModalTpl.defaultCta}
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary mini"
-                    onClick={() => {
-                      updateNoticeModal({ enabled: true });
-                      setModalPreviewOpen(false);
-                      notify('Modal enabled — click Save changes to publish');
-                    }}
-                  >
-                    Use this modal
-                  </button>
-                </div>
-              </div>
-            </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {Object.values(NOTICE_MODAL_TEMPLATES).map(tpl => (
                 <button
@@ -5697,6 +5561,27 @@ function Builder({ template, notify, auth, setBusiness, nav }) {
                 </button>
               ))}
             </div>
+            <NoticeModalCard
+              modal={noticeModal}
+              brandName={auth?.business?.name || t.name}
+              fontSerif={activeFonts.serif}
+              buttonRadius={previewRadius}
+              onAction={() => setModalPreviewOpen(false)}
+              onClose={() => setModalPreviewOpen(false)}
+              secondaryAction={
+                <button
+                  type="button"
+                  className="secondary mini"
+                  onClick={() => {
+                    updateNoticeModal({ enabled: true });
+                    setModalPreviewOpen(false);
+                    notify('Modal enabled — click Save changes to publish');
+                  }}
+                >
+                  Use this modal
+                </button>
+              }
+            />
           </div>
         </Modal>
       )}
