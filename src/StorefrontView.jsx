@@ -29,6 +29,8 @@ import {
 import {
   NOTICE_MODAL_TEMPLATES,
   cssColorForName,
+  getProductDiscountBadge,
+  normalizeProductDiscount,
 } from './storeExtras';
 import FancyNoticeModal from './NoticeModalCard';
 
@@ -261,7 +263,7 @@ export default function StorefrontView({
     'Thoughtful pieces curated with care, delivered reliably across Nigeria.';
   const heroCta = siteCfg.button || 'SHOP THE COLLECTION';
   const totalCartQty = cart.reduce((sum, row) => sum + row.q, 0);
-  const resolvedBulk = bulkDiscount || { amount: 0, percent: 0, minQty: 0, label: 'Quantity Discount', nextRule: null, rules: [] };
+  const resolvedBulk = bulkDiscount || { amount: 0, appliedItems: [], qtyByProduct: {} };
   const resolvedPromoDiscount =
     typeof promoDiscount === 'number'
       ? promoDiscount
@@ -1341,32 +1343,6 @@ export default function StorefrontView({
               </div>
             )}
 
-            {resolvedBulk.rules?.length > 0 && (
-              <div
-                style={{
-                  margin: '14px 0 18px',
-                  padding: '10px 14px',
-                  borderRadius: 10,
-                  background: '#ecfdf5',
-                  border: '1px solid #a7f3d0',
-                  color: '#065f46',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: 10,
-                  alignItems: 'center',
-                }}
-              >
-                <span>% {resolvedBulk.label || 'Quantity Discount'}:</span>
-                <span>
-                  {resolvedBulk.rules
-                    .map(r => `Buy ${r.minQty}+ items → ${r.percent}% off`)
-                    .join(' · ')}
-                </span>
-              </div>
-            )}
-
             <div className='amf-filter-bar'>
               <div className='amf-cat-pills'>
                 {categories.map(value => (
@@ -1434,6 +1410,11 @@ export default function StorefrontView({
                     <small>{(row.category || 'COLLECTION').toUpperCase()}</small>
                     <strong>{row.name}</strong>
                     <span>{money(row.price)}</span>
+                    {getProductDiscountBadge(row) && (
+                      <small style={{ color: '#047857', fontWeight: 700, fontSize: 11, letterSpacing: 0 }}>
+                        {getProductDiscountBadge(row)}
+                      </small>
+                    )}
                     <button
                       type='button'
                       className='amf-card-buy'
@@ -1497,6 +1478,11 @@ export default function StorefrontView({
                       <strong>{row.name}</strong>
                       <b>{money(row.price)}</b>
                     </div>
+                    {getProductDiscountBadge(row) && (
+                      <small style={{ color: '#047857', fontWeight: 700, fontSize: 11, letterSpacing: 0 }}>
+                        {getProductDiscountBadge(row)}
+                      </small>
+                    )}
                     <button
                       type='button'
                       className='amf-card-buy'
@@ -1562,6 +1548,11 @@ export default function StorefrontView({
                     <small>{(row.category || 'SIGNATURE').toUpperCase()}</small>
                     <h3>{row.name}</h3>
                     <strong>{money(row.price)}</strong>
+                    {getProductDiscountBadge(row) && (
+                      <small style={{ color: '#047857', fontWeight: 700, fontSize: 11, letterSpacing: 0 }}>
+                        {getProductDiscountBadge(row)}
+                      </small>
+                    )}
                     <button
                       type='button'
                       className='amf-card-buy'
@@ -1761,6 +1752,24 @@ export default function StorefrontView({
               <small>{(product.category || 'PRODUCT DETAILS').toUpperCase()}</small>
               <h1>{product.name}</h1>
               <strong className='amf-detail-price'>{money(product.price)}</strong>
+              {getProductDiscountBadge(product) && (
+                <div
+                  style={{
+                    display: 'inline-block',
+                    width: 'fit-content',
+                    margin: '6px 0 8px',
+                    padding: '5px 11px',
+                    borderRadius: 999,
+                    background: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    color: '#065f46',
+                    fontSize: 12,
+                    fontWeight: 700,
+                  }}
+                >
+                  % Quantity offer: {getProductDiscountBadge(product)}
+                </div>
+              )}
               <p>
                 {product.description ||
                   'A considered piece made for everyday use. Add it to your bag and check out whenever you are ready.'}
@@ -2062,6 +2071,23 @@ export default function StorefrontView({
                           </small>
                           <strong>{row.name}</strong>
                           <b>{money(row.price * row.q)}</b>
+                          {(() => {
+                            const pCfg = normalizeProductDiscount(row.bulkDiscount);
+                            const currentQty = resolvedBulk.qtyByProduct?.[String(row.id)] ?? row.q;
+                            if (!pCfg.enabled) return null;
+                            if (currentQty >= pCfg.minQty) {
+                              return (
+                                <small style={{ display: 'block', color: '#047857', fontWeight: 700, marginBottom: 4 }}>
+                                  ✓ {pCfg.percent}% quantity discount applied
+                                </small>
+                              );
+                            }
+                            return (
+                              <small style={{ display: 'block', color: '#0f766e', marginBottom: 4 }}>
+                                Buy {pCfg.minQty - currentQty} more of this item for {pCfg.percent}% off
+                              </small>
+                            );
+                          })()}
                           {(isWearableStore || row.variant) && updateCartVariant && (
                             <input
                               value={row.variant || ''}
@@ -2124,20 +2150,14 @@ export default function StorefrontView({
                   <span>Subtotal</span>
                   <b>{money(subtotal)}</b>
                 </div>
-                {resolvedBulk.amount > 0 && (
-                  <div className='amf-summary-line' style={{ color: '#047857' }}>
+                {(resolvedBulk.appliedItems || []).map(item => (
+                  <div className='amf-summary-line' key={`bulk-${item.productId}`} style={{ color: '#047857' }}>
                     <span>
-                      {resolvedBulk.label} ({resolvedBulk.percent}% off · {resolvedBulk.minQty}+ items)
+                      {item.name} ({item.percent}% off · {item.minQty}+)
                     </span>
-                    <b>−{money(resolvedBulk.amount)}</b>
+                    <b>−{money(item.amount)}</b>
                   </div>
-                )}
-                {!resolvedBulk.amount && resolvedBulk.nextRule && (
-                  <div style={{ fontSize: 12, color: '#0f766e', background: '#f0fdf4', padding: '7px 10px', borderRadius: 8, margin: '6px 0' }}>
-                    Add {Math.max(1, resolvedBulk.nextRule.minQty - totalCartQty)} more item(s) to unlock{' '}
-                    <b>{resolvedBulk.nextRule.percent}% off</b> automatically!
-                  </div>
-                )}
+                ))}
                 {resolvedPromoDiscount > 0 && promo && (
                   <div className='amf-summary-line'>
                     <span>{promo.name}</span>
@@ -2386,20 +2406,14 @@ export default function StorefrontView({
                   <span>Subtotal</span>
                   <b>{money(subtotal)}</b>
                 </div>
-                {resolvedBulk.amount > 0 && (
-                  <div className='amf-summary-line' style={{ color: '#047857' }}>
+                {(resolvedBulk.appliedItems || []).map(item => (
+                  <div className='amf-summary-line' key={`chk-bulk-${item.productId}`} style={{ color: '#047857' }}>
                     <span>
-                      {resolvedBulk.label} ({resolvedBulk.percent}% off · {resolvedBulk.minQty}+ items)
+                      {item.name} ({item.percent}% off · {item.minQty}+)
                     </span>
-                    <b>−{money(resolvedBulk.amount)}</b>
+                    <b>−{money(item.amount)}</b>
                   </div>
-                )}
-                {!resolvedBulk.amount && resolvedBulk.nextRule && (
-                  <div style={{ fontSize: 12, color: '#0f766e', background: '#f0fdf4', padding: '7px 10px', borderRadius: 8, margin: '6px 0' }}>
-                    Add {Math.max(1, resolvedBulk.nextRule.minQty - totalCartQty)} more item(s) to unlock{' '}
-                    <b>{resolvedBulk.nextRule.percent}% off</b>!
-                  </div>
-                )}
+                ))}
                 {resolvedPromoDiscount > 0 && promo && (
                   <div className='amf-summary-line'>
                     <span>{promo.name}</span>

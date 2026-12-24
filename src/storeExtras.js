@@ -30,6 +30,59 @@ export const formatVariantLabel = (size, color) =>
     .filter(Boolean)
     .join(' · ');
 
+export function normalizeProductDiscount(raw) {
+  const obj = raw && typeof raw === 'object' ? raw : {};
+  return {
+    enabled: Boolean(obj.enabled),
+    minQty: Math.max(2, Math.min(999, Math.floor(Number(obj.minQty) || 3))),
+    percent: Math.max(1, Math.min(90, Math.round(Number(obj.percent) || 10))),
+  };
+}
+
+export function getProductDiscountBadge(product) {
+  const cfg = normalizeProductDiscount(product?.bulkDiscount);
+  if (!cfg.enabled) return '';
+  return `Buy ${cfg.minQty}+ · ${cfg.percent}% off`;
+}
+
+export function evaluateCartProductDiscounts(cart = []) {
+  const qtyByProduct = {};
+  for (const row of cart || []) {
+    const pid = String(row.id || row.productId || '');
+    if (!pid) continue;
+    qtyByProduct[pid] = (qtyByProduct[pid] || 0) + Math.max(0, Number(row.q ?? row.quantity ?? 0));
+  }
+  let amount = 0;
+  const byProductMap = {};
+  for (const row of cart || []) {
+    const pid = String(row.id || row.productId || '');
+    const cfg = normalizeProductDiscount(row.bulkDiscount);
+    const totalQtyForProduct = qtyByProduct[pid] || 0;
+    if (!cfg.enabled || totalQtyForProduct < cfg.minQty) continue;
+    const qty = Math.max(0, Number(row.q ?? row.quantity ?? 0));
+    const lineSub = Number(row.price || 0) * qty;
+    const lineDisc = Math.round((lineSub * cfg.percent) / 100);
+    if (lineDisc <= 0) continue;
+    amount += lineDisc;
+    if (!byProductMap[pid]) {
+      byProductMap[pid] = {
+        productId: pid,
+        name: row.name || 'Item',
+        percent: cfg.percent,
+        minQty: cfg.minQty,
+        qty: totalQtyForProduct,
+        amount: 0,
+      };
+    }
+    byProductMap[pid].amount += lineDisc;
+  }
+  return {
+    amount,
+    appliedItems: Object.values(byProductMap),
+    qtyByProduct,
+  };
+}
+
 export function normalizeQuantityDiscount(raw) {
   const obj = raw && typeof raw === 'object' ? raw : {};
   const rulesRaw = Array.isArray(obj.rules) ? obj.rules : [];

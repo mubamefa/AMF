@@ -479,6 +479,19 @@ function normalizePreorderSettings(raw: unknown): Record<string, unknown> {
   };
 }
 
+function normalizeProductDiscount(raw: unknown): {
+  enabled: boolean;
+  minQty: number;
+  percent: number;
+} {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    enabled: Boolean(obj.enabled),
+    minQty: Math.max(2, Math.min(999, Math.floor(Number(obj.minQty) || 3))),
+    percent: Math.max(1, Math.min(90, Math.round(Number(obj.percent) || 10))),
+  };
+}
+
 function normalizeQuantityDiscount(raw: unknown): {
   enabled: boolean;
   label: string;
@@ -5384,6 +5397,7 @@ export const handler = router(withErrors({
         colors: Array.isArray(input.colors)
           ? input.colors.map(x => clean(x, 60)).filter(Boolean)
           : [],
+        bulkDiscount: normalizeProductDiscount(input.bulkDiscount),
         status: input.status || 'active',
       };
       if (JSON.stringify(product).length > 2000000)
@@ -5432,6 +5446,10 @@ export const handler = router(withErrors({
             : Array.isArray(input.colors)
               ? input.colors.map(x => clean(x, 60)).filter(Boolean)
               : [],
+        bulkDiscount:
+          input.bulkDiscount === undefined
+            ? current.bulkDiscount || { enabled: false, minQty: 3, percent: 10 }
+            : normalizeProductDiscount(input.bulkDiscount),
         status: input.status ?? current.status,
       };
       if (JSON.stringify(next).length > 2000000)
@@ -6539,6 +6557,7 @@ export const handler = router(withErrors({
           quantity,
           variant: clean(line.variant, 80),
           isPreorder: isPreorderLine,
+          bulkDiscount: normalizeProductDiscount(product.bulkDiscount),
         });
       }
       const zone = (await rowsFor('delivery', business.id)).find(
@@ -6546,9 +6565,24 @@ export const handler = router(withErrors({
       );
       if (!zone) return error('We do not deliver to that state yet.', 400);
       const subtotal = items.reduce((total, row) => total + row.price * row.quantity, 0);
-      const totalQty = items.reduce((sum, row) => sum + Number(row.quantity || 0), 0);
-      const bulk = evaluateQuantityDiscount(business.quantityDiscount, totalQty, subtotal);
-      const bulkDiscount = Math.min(subtotal, bulk.amount);
+      const qtyByProduct: Record<string, number> = {};
+      for (const it of items) {
+        const pid = String(it.productId);
+        qtyByProduct[pid] = (qtyByProduct[pid] || 0) + Number(it.quantity || 0);
+      }
+      let bulkDiscount = 0;
+      for (const it of items) {
+        const cfg = it.bulkDiscount as { enabled: boolean; minQty: number; percent: number };
+        const totalForProduct = qtyByProduct[String(it.productId)] || 0;
+        if (cfg?.enabled && totalForProduct >= cfg.minQty) {
+          const lineDisc = Math.round((Number(it.price) * Number(it.quantity) * cfg.percent) / 100);
+          it.discount = lineDisc;
+          it.discountPercent = cfg.percent;
+          bulkDiscount += lineDisc;
+        }
+        delete it.bulkDiscount;
+      }
+      bulkDiscount = Math.min(subtotal, bulkDiscount);
       let promoDiscount = 0;
       let promoCode = '';
       const code = clean(input.code, 40).toUpperCase();
@@ -6609,7 +6643,6 @@ export const handler = router(withErrors({
         subtotal,
         discount,
         bulkDiscount,
-        bulkDiscountPercent: bulk.percent,
         delivery_fee: fee,
         deliveryPayLater: feeLater,
         total,

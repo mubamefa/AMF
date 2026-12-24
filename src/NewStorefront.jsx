@@ -10,7 +10,7 @@ import {
 } from './StorefrontAtelier';
 import './AtelierStyles.css';
 import {
-  evaluateQuantityDiscount,
+  evaluateCartProductDiscounts,
   formatVariantLabel,
   normalizeNoticeModal,
 } from './storeExtras';
@@ -1001,13 +1001,8 @@ export default function NewStorefront({
   const states = data.delivery || [];
   const activeState = state || states[0]?.state || '';
   const delivery = states.find(row => row.state === activeState)?.fee || 0;
-  const totalCartQty = cart.reduce((sum, row) => sum + Number(row.q || 0), 0);
   const subtotal = cart.reduce((sum, row) => sum + row.price * row.q, 0);
-  const bulkDiscount = evaluateQuantityDiscount(
-    business.quantityDiscount,
-    totalCartQty,
-    subtotal
-  );
+  const bulkDiscount = evaluateCartProductDiscounts(cart);
   const afterBulk = Math.max(0, subtotal - bulkDiscount.amount);
   const promoDiscount = promo
     ? promo.type === 'fixed'

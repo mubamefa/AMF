@@ -15,7 +15,8 @@ import { NoticeModalCard } from './NoticeModalCard';
 import {
   COLOR_CHOICES,
   cssColorForName,
-  normalizeQuantityDiscount,
+  normalizeProductDiscount,
+  getProductDiscountBadge,
   NOTICE_MODAL_TEMPLATES,
   normalizeNoticeModal,
 } from './storeExtras';
@@ -1892,7 +1893,7 @@ function Dashboard({
     ) : tab === 'customers' ? (
       <Customers notify={notify} auth={auth} />
     ) : tab === 'marketing' ? (
-      <Marketing notify={notify} auth={auth} setBusiness={setBusiness} />
+      <Marketing notify={notify} auth={auth} />
     ) : tab === 'delivery' ? (
       <Delivery notify={notify} auth={auth} />
     ) : tab === 'reports' ? (
@@ -2827,6 +2828,7 @@ function Products({ notify, auth }) {
       image: '',
       options: '',
       colors: '',
+      bulkDiscount: { enabled: false, minQty: 3, percent: 10 },
       description: '',
     }),
     [edit, setEdit] = useState(null),
@@ -2921,6 +2923,7 @@ function Products({ notify, auth }) {
         image: p.image || '',
         options: (p.options || []).join(', '),
         colors: (p.colors || []).join(', '),
+        bulkDiscount: normalizeProductDiscount(p.bulkDiscount),
         description: p.description || '',
         studio: p.studio || null,
         status: p.status || 'active',
@@ -2965,6 +2968,7 @@ function Products({ notify, auth }) {
                 .split(',')
                 .map(x => x.trim())
                 .filter(Boolean),
+              bulkDiscount: normalizeProductDiscount(editForm.bulkDiscount),
               status: editForm.status,
             }),
           }),
@@ -3014,6 +3018,7 @@ function Products({ notify, auth }) {
               .split(',')
               .map(x => x.trim())
               .filter(Boolean),
+            bulkDiscount: normalizeProductDiscount(form.bulkDiscount),
           }),
         }),
         out = await r.json();
@@ -3028,6 +3033,7 @@ function Products({ notify, auth }) {
         image: '',
         options: '',
         colors: '',
+        bulkDiscount: { enabled: false, minQty: 3, percent: 10 },
         description: '',
       });
       notify('Product added');
@@ -3089,6 +3095,7 @@ function Products({ notify, auth }) {
                   {p.name}
                   <small>
                     {p.category} · SKU-00{p.id}
+                    {getProductDiscountBadge(p) ? ` · ${getProductDiscountBadge(p)}` : ''}
                   </small>
                 </b>
               </span>
@@ -3173,6 +3180,59 @@ function Products({ notify, auth }) {
           <small>
             Leave blank if this product does not have color choices.
           </small>
+          <div style={{ padding: 12, borderRadius: 10, border: '1px solid #e2e8f0', background: '#f8fafc', display: 'grid', gap: 8, margin: '4px 0' }}>
+            <label style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0 }}>
+              <input
+                type="checkbox"
+                checked={Boolean(form.bulkDiscount?.enabled)}
+                onChange={e =>
+                  setForm({
+                    ...form,
+                    bulkDiscount: {
+                      ...(form.bulkDiscount || { minQty: 3, percent: 10 }),
+                      enabled: e.target.checked,
+                    },
+                  })
+                }
+                style={{ width: 15, height: 15 }}
+              />
+              <span>Quantity percentage discount for this product</span>
+            </label>
+            {form.bulkDiscount?.enabled && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <label style={{ margin: 0 }}>
+                  Min units bought
+                  <input
+                    type="number"
+                    min="2"
+                    max="999"
+                    value={form.bulkDiscount.minQty}
+                    onChange={e =>
+                      setForm({
+                        ...form,
+                        bulkDiscount: { ...form.bulkDiscount, minQty: e.target.value },
+                      })
+                    }
+                  />
+                </label>
+                <label style={{ margin: 0 }}>
+                  Discount (% off)
+                  <input
+                    type="number"
+                    min="1"
+                    max="90"
+                    value={form.bulkDiscount.percent}
+                    onChange={e =>
+                      setForm({
+                        ...form,
+                        bulkDiscount: { ...form.bulkDiscount, percent: e.target.value },
+                      })
+                    }
+                  />
+                </label>
+              </div>
+            )}
+          </div>
           <label>
             Description
             <textarea
@@ -3277,6 +3337,59 @@ function Products({ notify, auth }) {
             value={editForm.colors || ''}
             onChange={colors => setEditForm({ ...editForm, colors })}
           />
+          <div style={{ padding: 12, borderRadius: 10, border: '1px solid #e2e8f0', background: '#f8fafc', display: 'grid', gap: 8, margin: '4px 0' }}>
+            <label style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0 }}>
+              <input
+                type="checkbox"
+                checked={Boolean(editForm.bulkDiscount?.enabled)}
+                onChange={e =>
+                  setEditForm({
+                    ...editForm,
+                    bulkDiscount: {
+                      ...(editForm.bulkDiscount || { minQty: 3, percent: 10 }),
+                      enabled: e.target.checked,
+                    },
+                  })
+                }
+                style={{ width: 15, height: 15 }}
+              />
+              <span>Quantity percentage discount for this product</span>
+            </label>
+            {editForm.bulkDiscount?.enabled && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <label style={{ margin: 0 }}>
+                  Min units bought
+                  <input
+                    type="number"
+                    min="2"
+                    max="999"
+                    value={editForm.bulkDiscount.minQty}
+                    onChange={e =>
+                      setEditForm({
+                        ...editForm,
+                        bulkDiscount: { ...editForm.bulkDiscount, minQty: e.target.value },
+                      })
+                    }
+                  />
+                </label>
+                <label style={{ margin: 0 }}>
+                  Discount (% off)
+                  <input
+                    type="number"
+                    min="1"
+                    max="90"
+                    value={editForm.bulkDiscount.percent}
+                    onChange={e =>
+                      setEditForm({
+                        ...editForm,
+                        bulkDiscount: { ...editForm.bulkDiscount, percent: e.target.value },
+                      })
+                    }
+                  />
+                </label>
+              </div>
+            )}
+          </div>
           <label>
             Description
             <textarea
@@ -6612,168 +6725,7 @@ function Customers({ notify, auth }) {
     </div>
   );
 }
-function QuantityDiscountCard({ auth, notify, setBusiness }) {
-  const b = auth?.business || {};
-  const [cfg, setCfg] = useState(() => normalizeQuantityDiscount(b.quantityDiscount));
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setCfg(normalizeQuantityDiscount(b.quantityDiscount));
-  }, [b.id, b.quantityDiscount]);
-
-  const updateRule = (idx, key, val) =>
-    setCfg(curr => ({
-      ...curr,
-      rules: curr.rules.map((r, i) => (i === idx ? { ...r, [key]: val } : r)),
-    }));
-
-  const addTier = () => {
-    if (cfg.rules.length >= 5) return notify('Maximum 5 quantity tiers');
-    const last = cfg.rules[cfg.rules.length - 1] || { minQty: 2, percent: 5 };
-    setCfg(curr => ({
-      ...curr,
-      rules: [
-        ...curr.rules,
-        {
-          minQty: Math.min(999, Number(last.minQty || 2) + 2),
-          percent: Math.min(90, Number(last.percent || 5) + 5),
-        },
-      ],
-    }));
-  };
-
-  const removeTier = idx =>
-    setCfg(curr => ({
-      ...curr,
-      rules: curr.rules.length > 1 ? curr.rules.filter((_, i) => i !== idx) : curr.rules,
-    }));
-
-  const saveDiscount = async (nextOverride = null) => {
-    const payload = normalizeQuantityDiscount(nextOverride || cfg);
-    setSaving(true);
-    try {
-      const out = await request('PATCH', '/api/business', auth.token, {
-        quantityDiscount: payload,
-      });
-      setBusiness?.(out);
-      setCfg(normalizeQuantityDiscount(out.quantityDiscount || payload));
-      notify(
-        payload.enabled
-          ? 'Automatic quantity discount saved & active'
-          : 'Automatic quantity discount turned off'
-      );
-    } catch (e) {
-      notify(e.message || 'Could not save quantity discount');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className='storeForm' style={{ marginBottom: 18 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <div>
-          <h3 style={{ margin: 0 }}>Automatic Quantity Discount (%)</h3>
-          <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
-            Give customers an automatic percentage off once their cart reaches a set number of products.
-          </p>
-        </div>
-        <button
-          type='button'
-          disabled={saving}
-          onClick={() => {
-            const next = { ...cfg, enabled: !cfg.enabled };
-            setCfg(next);
-            saveDiscount(next);
-          }}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 14px',
-            borderRadius: 999,
-            border: cfg.enabled ? '1px solid #059669' : '1px solid #cbd5e1',
-            background: cfg.enabled ? '#ecfdf5' : '#fff',
-            color: cfg.enabled ? '#065f46' : '#475569',
-            fontWeight: 700,
-            fontSize: 12.5,
-            cursor: 'pointer',
-          }}
-        >
-          <span
-            style={{
-              width: 9,
-              height: 9,
-              borderRadius: '50%',
-              background: cfg.enabled ? '#10b981' : '#94a3b8',
-            }}
-          />
-          {cfg.enabled ? 'Quantity discount ON' : 'Quantity discount OFF'}
-        </button>
-      </div>
-
-      <label style={{ marginTop: 10 }}>
-        Offer label (shown at checkout)
-        <input
-          value={cfg.label}
-          onChange={e => setCfg({ ...cfg, label: e.target.value })}
-          placeholder='e.g. Bulk Savings'
-        />
-      </label>
-
-      <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
-        <div style={{ fontSize: 12, fontWeight: 600 }}>Discount tiers</div>
-        {cfg.rules.map((rule, idx) => (
-          <div
-            key={idx}
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr auto',
-              gap: 8,
-              alignItems: 'end',
-            }}
-          >
-            <label style={{ margin: 0 }}>
-              Min items bought
-              <input
-                type='number'
-                min='2'
-                max='999'
-                value={rule.minQty}
-                onChange={e => updateRule(idx, 'minQty', e.target.value)}
-              />
-            </label>
-            <label style={{ margin: 0 }}>
-              Percent off (%)
-              <input
-                type='number'
-                min='1'
-                max='90'
-                value={rule.percent}
-                onChange={e => updateRule(idx, 'percent', e.target.value)}
-              />
-            </label>
-            {cfg.rules.length > 1 && (
-              <button type='button' className='secondary' onClick={() => removeTier(idx)}>
-                Remove
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-        <button type='button' className='secondary' onClick={addTier}>
-          + Add tier
-        </button>
-        <button type='button' className='primary' disabled={saving} onClick={() => saveDiscount()}>
-          {saving ? 'Saving…' : 'Save quantity discount'}
-        </button>
-      </div>
-    </div>
-  );
-}
-function Marketing({ notify, auth, setBusiness }) {
+function Marketing({ notify, auth }) {
   const blank = {
     code: '',
     name: '',
@@ -6840,9 +6792,8 @@ function Marketing({ notify, auth, setBusiness }) {
   return (
     <div className='manage'>
       <div className='manageHead'>
-        <p>Reward multi-item buyers automatically or create discount codes for checkout.</p>
+        <p>Create discount codes customers can enter at checkout.</p>
       </div>
-      <QuantityDiscountCard auth={auth} notify={notify} setBusiness={setBusiness} />
       <div className='storeForm'>
         <h3>New discount code</h3>
         <label>
