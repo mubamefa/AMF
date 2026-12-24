@@ -11,6 +11,13 @@ import NewStorefront, {
 import BusinessSetup from './BusinessSetup';
 import AdminPortal from './AdminPortal';
 import FaqBot from './FaqBot';
+import {
+  COLOR_CHOICES,
+  cssColorForName,
+  normalizeQuantityDiscount,
+  NOTICE_MODAL_TEMPLATES,
+  normalizeNoticeModal,
+} from './storeExtras';
 import StorefrontAtelier, {
   ATELIER_CATEGORIES,
   DEFAULT_AVAILABILITY,
@@ -1884,7 +1891,7 @@ function Dashboard({
     ) : tab === 'customers' ? (
       <Customers notify={notify} auth={auth} />
     ) : tab === 'marketing' ? (
-      <Marketing notify={notify} auth={auth} />
+      <Marketing notify={notify} auth={auth} setBusiness={setBusiness} />
     ) : tab === 'delivery' ? (
       <Delivery notify={notify} auth={auth} />
     ) : tab === 'reports' ? (
@@ -2599,6 +2606,91 @@ function Reports({ notify, auth }) {
           )}
         </div>
       </div>
+      {modalPreviewOpen && (
+        <Modal title={`Modal Preview · ${activeModalTpl.name}`} close={() => setModalPreviewOpen(false)}>
+          <div style={{ display: 'grid', gap: 14 }}>
+            <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>
+              This is how shoppers see your {activeModalTpl.name.toLowerCase()} when they open your storefront.
+            </p>
+            <div
+              style={{
+                borderRadius: 16,
+                overflow: 'hidden',
+                border: `1px solid ${activeModalTpl.accentBorder}`,
+                boxShadow: '0 20px 44px rgba(15, 23, 42, 0.16)',
+                background: '#fff',
+              }}
+            >
+              <div style={{ background: activeModalTpl.headerBg, color: '#fff', padding: '18px 20px' }}>
+                <span
+                  style={{
+                    display: 'inline-block',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    letterSpacing: '0.12em',
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    background: 'rgba(255,255,255,0.2)',
+                    color: '#fff',
+                    marginBottom: 8,
+                  }}
+                >
+                  {(noticeModal.badge || activeModalTpl.badge).toUpperCase()}
+                </span>
+                <h3 style={{ margin: 0, fontSize: 20, color: '#fff', fontFamily: activeFonts.serif }}>
+                  {noticeModal.title || activeModalTpl.defaultTitle}
+                </h3>
+              </div>
+              <div style={{ padding: '18px 20px', display: 'grid', gap: 14 }}>
+                <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: '#334155' }}>
+                  {noticeModal.message || activeModalTpl.defaultMessage}
+                </p>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    style={{
+                      background: activeModalTpl.buttonBg,
+                      color: '#fff',
+                      border: 0,
+                      borderRadius: previewRadius,
+                      padding: '10px 18px',
+                      fontWeight: 700,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => setModalPreviewOpen(false)}
+                  >
+                    {noticeModal.ctaLabel || activeModalTpl.defaultCta}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary mini"
+                    onClick={() => {
+                      updateNoticeModal({ enabled: true });
+                      setModalPreviewOpen(false);
+                      notify('Modal enabled — click Save changes to publish');
+                    }}
+                  >
+                    Use this modal
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {Object.values(NOTICE_MODAL_TEMPLATES).map(tpl => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  className={noticeModal.template === tpl.id ? 'primary mini' : 'secondary mini'}
+                  onClick={() => pickNoticeTemplate(tpl.id)}
+                >
+                  {tpl.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -2803,6 +2895,7 @@ function Products({ notify, auth }) {
       category: '',
       image: '',
       options: '',
+      colors: '',
       description: '',
     }),
     [edit, setEdit] = useState(null),
@@ -2896,6 +2989,7 @@ function Products({ notify, auth }) {
         category: p.category,
         image: p.image || '',
         options: (p.options || []).join(', '),
+        colors: (p.colors || []).join(', '),
         description: p.description || '',
         studio: p.studio || null,
         status: p.status || 'active',
@@ -2933,6 +3027,10 @@ function Products({ notify, auth }) {
               image: editForm.image || null,
               studio: editForm.studio || undefined,
               options: editForm.options
+                .split(',')
+                .map(x => x.trim())
+                .filter(Boolean),
+              colors: String(editForm.colors || '')
                 .split(',')
                 .map(x => x.trim())
                 .filter(Boolean),
@@ -2981,6 +3079,10 @@ function Products({ notify, auth }) {
               .split(',')
               .map(x => x.trim())
               .filter(Boolean),
+            colors: String(form.colors || '')
+              .split(',')
+              .map(x => x.trim())
+              .filter(Boolean),
           }),
         }),
         out = await r.json();
@@ -2994,6 +3096,7 @@ function Products({ notify, auth }) {
         category: '',
         image: '',
         options: '',
+        colors: '',
         description: '',
       });
       notify('Product added');
@@ -3110,7 +3213,7 @@ function Products({ notify, auth }) {
             />
           </label>
           <label>
-            Options (comma separated)
+            Sizes / Options (comma separated)
             <input
               value={form.options}
               onChange={e => setForm({ ...form, options: e.target.value })}
@@ -3122,7 +3225,22 @@ function Products({ notify, auth }) {
             onChange={options => setForm({ ...form, options })}
           />
           <small>
-            Leave blank if customers do not need to choose an option.
+            Leave blank if customers do not need to choose a size or option.
+          </small>
+          <label>
+            Colors (comma separated — or type custom colors)
+            <input
+              value={form.colors}
+              onChange={e => setForm({ ...form, colors: e.target.value })}
+              placeholder="e.g. Black, White, Navy Blue, Olive"
+            />
+          </label>
+          <ColorChips
+            value={form.colors}
+            onChange={colors => setForm({ ...form, colors })}
+          />
+          <small>
+            Leave blank if this product does not have color choices.
           </small>
           <label>
             Description
@@ -3201,7 +3319,7 @@ function Products({ notify, auth }) {
             />
           </label>
           <label>
-            Options (comma separated)
+            Sizes / Options (comma separated)
             <input
               value={editForm.options}
               onChange={e =>
@@ -3213,6 +3331,20 @@ function Products({ notify, auth }) {
           <SizeChips
             value={editForm.options}
             onChange={options => setEditForm({ ...editForm, options })}
+          />
+          <label>
+            Colors (comma separated — or type custom colors)
+            <input
+              value={editForm.colors || ''}
+              onChange={e =>
+                setEditForm({ ...editForm, colors: e.target.value })
+              }
+              placeholder="e.g. Black, White, Navy Blue, Olive"
+            />
+          </label>
+          <ColorChips
+            value={editForm.colors || ''}
+            onChange={colors => setEditForm({ ...editForm, colors })}
           />
           <label>
             Description
@@ -4827,8 +4959,10 @@ function Builder({ template, notify, auth, setBusiness, nav }) {
       heroImage: site.heroImage || '',
       showAnnouncement: site.showAnnouncement !== false,
       showNewsletter: site.showNewsletter !== false,
+      noticeModal: normalizeNoticeModal(site.noticeModal),
     }),
     [previewDevice, setPreviewDevice] = useState('desktop'),
+    [modalPreviewOpen, setModalPreviewOpen] = useState(false),
     [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -4851,6 +4985,7 @@ function Builder({ template, notify, auth, setBusiness, nav }) {
       heroImage: s.heroImage || '',
       showAnnouncement: s.showAnnouncement !== false,
       showNewsletter: s.showNewsletter !== false,
+      noticeModal: normalizeNoticeModal(s.noticeModal),
     });
   }, [auth?.business?.id]);
 
@@ -4887,6 +5022,7 @@ function Builder({ template, notify, auth, setBusiness, nav }) {
         heroImage: '',
         showAnnouncement: true,
         showNewsletter: true,
+        noticeModal: normalizeNoticeModal({ enabled: false, template: 'welcome' }),
       }));
       notify('Reset style settings — click Save changes to publish');
     },
@@ -4921,6 +5057,28 @@ function Builder({ template, notify, auth, setBusiness, nav }) {
     (t.plan === 'Pro' ? '#f4eee4' : '#1f2922');
   const previewRadius = BUTTON_RADII[form.buttonShape] || '10px';
   const previewBanner = form.heroImage || t.image;
+  const noticeModal = form.noticeModal || normalizeNoticeModal({});
+  const pickNoticeTemplate = tplId => {
+    const tpl = NOTICE_MODAL_TEMPLATES[tplId] || NOTICE_MODAL_TEMPLATES.welcome;
+    setForm(curr => ({
+      ...curr,
+      noticeModal: {
+        ...(curr.noticeModal || {}),
+        template: tpl.id,
+        badge: tpl.badge,
+        title: tpl.defaultTitle,
+        message: tpl.defaultMessage,
+        ctaLabel: tpl.defaultCta,
+      },
+    }));
+  };
+  const updateNoticeModal = patch =>
+    setForm(curr => ({
+      ...curr,
+      noticeModal: { ...(curr.noticeModal || normalizeNoticeModal({})), ...patch },
+    }));
+  const activeModalTpl =
+    NOTICE_MODAL_TEMPLATES[noticeModal.template] || NOTICE_MODAL_TEMPLATES.welcome;
   const previewGridCols =
     previewDevice === 'mobile'
       ? 2
@@ -5149,6 +5307,117 @@ function Builder({ template, notify, auth, setBusiness, nav }) {
             placeholder="facebook.com/yourbrand"
           />
         </label>
+
+        <div
+          style={{
+            padding: 12,
+            borderRadius: 10,
+            border: '1px solid #e2e8f0',
+            background: '#f8fafc',
+            display: 'grid',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 12.5, color: '#0f172a' }}>
+              Welcome &amp; Notification Modal
+            </strong>
+            <button
+              type="button"
+              className="secondary mini"
+              onClick={() => setModalPreviewOpen(true)}
+            >
+              Preview modal
+            </button>
+          </div>
+          <label style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={Boolean(noticeModal.enabled)}
+              onChange={e => updateNoticeModal({ enabled: e.target.checked })}
+              style={{ width: 15, height: 15 }}
+            />
+            Show notification modal when customers enter your store
+          </label>
+          <div style={{ fontSize: 12, fontWeight: 600 }}>Choose modal template (click to switch &amp; preview)</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>
+            {Object.values(NOTICE_MODAL_TEMPLATES).map(tpl => {
+              const selected = noticeModal.template === tpl.id;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => pickNoticeTemplate(tpl.id)}
+                  style={{
+                    textAlign: 'left',
+                    padding: '9px 10px',
+                    borderRadius: 8,
+                    border: selected ? `2px solid ${tpl.badgeBg}` : '1px solid #cbd5e1',
+                    background: selected ? tpl.accentBg : '#fff',
+                    cursor: 'pointer',
+                    display: 'grid',
+                    gap: 4,
+                  }}
+                >
+                  <span
+                    style={{
+                      display: 'inline-block',
+                      width: 'fit-content',
+                      fontSize: 9.5,
+                      fontWeight: 700,
+                      padding: '2px 6px',
+                      borderRadius: 999,
+                      background: tpl.badgeBg,
+                      color: tpl.badgeColor,
+                    }}
+                  >
+                    {tpl.badge}
+                  </span>
+                  <strong style={{ fontSize: 12, color: '#0f172a' }}>{tpl.name}</strong>
+                  <small style={{ fontSize: 10.5, color: '#475569', lineHeight: 1.3 }}>
+                    {tpl.subtitle}
+                  </small>
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <label>
+              Badge text
+              <input
+                value={noticeModal.badge || ''}
+                onChange={e => updateNoticeModal({ badge: e.target.value })}
+                placeholder={activeModalTpl.badge}
+              />
+            </label>
+            <label>
+              Button text
+              <input
+                value={noticeModal.ctaLabel || ''}
+                onChange={e => updateNoticeModal({ ctaLabel: e.target.value })}
+                placeholder={activeModalTpl.defaultCta}
+              />
+            </label>
+          </div>
+          <label>
+            Modal headline
+            <input
+              value={noticeModal.title || ''}
+              onChange={e => updateNoticeModal({ title: e.target.value })}
+              placeholder={activeModalTpl.defaultTitle}
+            />
+          </label>
+          <label>
+            Modal message
+            <textarea
+              rows={2}
+              value={noticeModal.message || ''}
+              onChange={e => updateNoticeModal({ message: e.target.value })}
+              placeholder={activeModalTpl.defaultMessage}
+            />
+          </label>
+        </div>
+
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button className="primary" disabled={saving} onClick={save} style={{ flex: 1 }}>
             {saving ? 'Saving…' : 'Save changes'}
@@ -5346,6 +5615,91 @@ function Builder({ template, notify, auth, setBusiness, nav }) {
           </div>
         </div>
       </div>
+      {modalPreviewOpen && (
+        <Modal title={`Modal Preview · ${activeModalTpl.name}`} close={() => setModalPreviewOpen(false)}>
+          <div style={{ display: 'grid', gap: 14 }}>
+            <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>
+              This is how shoppers see your {activeModalTpl.name.toLowerCase()} when they open your storefront.
+            </p>
+            <div
+              style={{
+                borderRadius: 16,
+                overflow: 'hidden',
+                border: `1px solid ${activeModalTpl.accentBorder}`,
+                boxShadow: '0 20px 44px rgba(15, 23, 42, 0.16)',
+                background: '#fff',
+              }}
+            >
+              <div style={{ background: activeModalTpl.headerBg, color: '#fff', padding: '18px 20px' }}>
+                <span
+                  style={{
+                    display: 'inline-block',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    letterSpacing: '0.12em',
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    background: 'rgba(255,255,255,0.2)',
+                    color: '#fff',
+                    marginBottom: 8,
+                  }}
+                >
+                  {(noticeModal.badge || activeModalTpl.badge).toUpperCase()}
+                </span>
+                <h3 style={{ margin: 0, fontSize: 20, color: '#fff', fontFamily: activeFonts.serif }}>
+                  {noticeModal.title || activeModalTpl.defaultTitle}
+                </h3>
+              </div>
+              <div style={{ padding: '18px 20px', display: 'grid', gap: 14 }}>
+                <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: '#334155' }}>
+                  {noticeModal.message || activeModalTpl.defaultMessage}
+                </p>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    style={{
+                      background: activeModalTpl.buttonBg,
+                      color: '#fff',
+                      border: 0,
+                      borderRadius: previewRadius,
+                      padding: '10px 18px',
+                      fontWeight: 700,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => setModalPreviewOpen(false)}
+                  >
+                    {noticeModal.ctaLabel || activeModalTpl.defaultCta}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary mini"
+                    onClick={() => {
+                      updateNoticeModal({ enabled: true });
+                      setModalPreviewOpen(false);
+                      notify('Modal enabled — click Save changes to publish');
+                    }}
+                  >
+                    Use this modal
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {Object.values(NOTICE_MODAL_TEMPLATES).map(tpl => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  className={noticeModal.template === tpl.id ? 'primary mini' : 'secondary mini'}
+                  onClick={() => pickNoticeTemplate(tpl.id)}
+                >
+                  {tpl.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -6373,7 +6727,168 @@ function Customers({ notify, auth }) {
     </div>
   );
 }
-function Marketing({ notify, auth }) {
+function QuantityDiscountCard({ auth, notify, setBusiness }) {
+  const b = auth?.business || {};
+  const [cfg, setCfg] = useState(() => normalizeQuantityDiscount(b.quantityDiscount));
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setCfg(normalizeQuantityDiscount(b.quantityDiscount));
+  }, [b.id, b.quantityDiscount]);
+
+  const updateRule = (idx, key, val) =>
+    setCfg(curr => ({
+      ...curr,
+      rules: curr.rules.map((r, i) => (i === idx ? { ...r, [key]: val } : r)),
+    }));
+
+  const addTier = () => {
+    if (cfg.rules.length >= 5) return notify('Maximum 5 quantity tiers');
+    const last = cfg.rules[cfg.rules.length - 1] || { minQty: 2, percent: 5 };
+    setCfg(curr => ({
+      ...curr,
+      rules: [
+        ...curr.rules,
+        {
+          minQty: Math.min(999, Number(last.minQty || 2) + 2),
+          percent: Math.min(90, Number(last.percent || 5) + 5),
+        },
+      ],
+    }));
+  };
+
+  const removeTier = idx =>
+    setCfg(curr => ({
+      ...curr,
+      rules: curr.rules.length > 1 ? curr.rules.filter((_, i) => i !== idx) : curr.rules,
+    }));
+
+  const saveDiscount = async (nextOverride = null) => {
+    const payload = normalizeQuantityDiscount(nextOverride || cfg);
+    setSaving(true);
+    try {
+      const out = await request('PATCH', '/api/business', auth.token, {
+        quantityDiscount: payload,
+      });
+      setBusiness?.(out);
+      setCfg(normalizeQuantityDiscount(out.quantityDiscount || payload));
+      notify(
+        payload.enabled
+          ? 'Automatic quantity discount saved & active'
+          : 'Automatic quantity discount turned off'
+      );
+    } catch (e) {
+      notify(e.message || 'Could not save quantity discount');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className='storeForm' style={{ marginBottom: 18 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div>
+          <h3 style={{ margin: 0 }}>Automatic Quantity Discount (%)</h3>
+          <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
+            Give customers an automatic percentage off once their cart reaches a set number of products.
+          </p>
+        </div>
+        <button
+          type='button'
+          disabled={saving}
+          onClick={() => {
+            const next = { ...cfg, enabled: !cfg.enabled };
+            setCfg(next);
+            saveDiscount(next);
+          }}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '8px 14px',
+            borderRadius: 999,
+            border: cfg.enabled ? '1px solid #059669' : '1px solid #cbd5e1',
+            background: cfg.enabled ? '#ecfdf5' : '#fff',
+            color: cfg.enabled ? '#065f46' : '#475569',
+            fontWeight: 700,
+            fontSize: 12.5,
+            cursor: 'pointer',
+          }}
+        >
+          <span
+            style={{
+              width: 9,
+              height: 9,
+              borderRadius: '50%',
+              background: cfg.enabled ? '#10b981' : '#94a3b8',
+            }}
+          />
+          {cfg.enabled ? 'Quantity discount ON' : 'Quantity discount OFF'}
+        </button>
+      </div>
+
+      <label style={{ marginTop: 10 }}>
+        Offer label (shown at checkout)
+        <input
+          value={cfg.label}
+          onChange={e => setCfg({ ...cfg, label: e.target.value })}
+          placeholder='e.g. Bulk Savings'
+        />
+      </label>
+
+      <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+        <div style={{ fontSize: 12, fontWeight: 600 }}>Discount tiers</div>
+        {cfg.rules.map((rule, idx) => (
+          <div
+            key={idx}
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr auto',
+              gap: 8,
+              alignItems: 'end',
+            }}
+          >
+            <label style={{ margin: 0 }}>
+              Min items bought
+              <input
+                type='number'
+                min='2'
+                max='999'
+                value={rule.minQty}
+                onChange={e => updateRule(idx, 'minQty', e.target.value)}
+              />
+            </label>
+            <label style={{ margin: 0 }}>
+              Percent off (%)
+              <input
+                type='number'
+                min='1'
+                max='90'
+                value={rule.percent}
+                onChange={e => updateRule(idx, 'percent', e.target.value)}
+              />
+            </label>
+            {cfg.rules.length > 1 && (
+              <button type='button' className='secondary' onClick={() => removeTier(idx)}>
+                Remove
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+        <button type='button' className='secondary' onClick={addTier}>
+          + Add tier
+        </button>
+        <button type='button' className='primary' disabled={saving} onClick={() => saveDiscount()}>
+          {saving ? 'Saving…' : 'Save quantity discount'}
+        </button>
+      </div>
+    </div>
+  );
+}
+function Marketing({ notify, auth, setBusiness }) {
   const blank = {
     code: '',
     name: '',
@@ -6440,8 +6955,9 @@ function Marketing({ notify, auth }) {
   return (
     <div className='manage'>
       <div className='manageHead'>
-        <p>Create discount codes customers can enter at checkout.</p>
+        <p>Reward multi-item buyers automatically or create discount codes for checkout.</p>
       </div>
+      <QuantityDiscountCard auth={auth} notify={notify} setBusiness={setBusiness} />
       <div className='storeForm'>
         <h3>New discount code</h3>
         <label>
@@ -7270,6 +7786,60 @@ function SizeChips({ value, onChange }) {
           {size}
         </button>
       ))}
+    </div>
+  );
+}
+function ColorChips({ value, onChange }) {
+  const current = String(value || '')
+    .split(',')
+    .map(x => x.trim())
+    .filter(Boolean);
+  const toggle = colorName =>
+    onChange(
+      (current.some(x => x.toLowerCase() === colorName.toLowerCase())
+        ? current.filter(x => x.toLowerCase() !== colorName.toLowerCase())
+        : [...current, colorName]
+      ).join(', ')
+    );
+  return (
+    <div
+      style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '4px 0 10px' }}
+    >
+      {COLOR_CHOICES.map(c => {
+        const active = current.some(
+          x => x.toLowerCase() === c.name.toLowerCase()
+        );
+        return (
+          <button
+            type='button'
+            key={c.name}
+            onClick={() => toggle(c.name)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '5px 11px',
+              borderRadius: 999,
+              border: active ? '1.5px solid #15392e' : '1px solid #cbd5e1',
+              background: active ? '#15392e' : '#fff',
+              color: active ? '#fff' : '#0f172a',
+              fontSize: 12.5,
+              cursor: 'pointer',
+            }}
+          >
+            <span
+              style={{
+                width: 11,
+                height: 11,
+                borderRadius: '50%',
+                background: cssColorForName(c.name) || c.hex,
+                border: '1px solid rgba(15,23,42,0.22)',
+              }}
+            />
+            {c.name}
+          </button>
+        );
+      })}
     </div>
   );
 }

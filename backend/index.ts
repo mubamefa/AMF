@@ -479,6 +479,57 @@ function normalizePreorderSettings(raw: unknown): Record<string, unknown> {
   };
 }
 
+function normalizeQuantityDiscount(raw: unknown): {
+  enabled: boolean;
+  label: string;
+  rules: Array<{ minQty: number; percent: number }>;
+  updatedAt: string;
+} {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const rulesRaw = Array.isArray(obj.rules) ? obj.rules : [];
+  const sorted = rulesRaw
+    .map(r => {
+      const item = r && typeof r === 'object' ? (r as Record<string, unknown>) : {};
+      return {
+        minQty: Math.max(2, Math.min(999, Math.floor(Number(item.minQty) || 0))),
+        percent: Math.max(1, Math.min(90, Math.round(Number(item.percent) || 0))),
+      };
+    })
+    .filter(r => r.minQty >= 2 && r.percent >= 1)
+    .sort((a, b) => a.minQty - b.minQty);
+
+  const deduped: Array<{ minQty: number; percent: number }> = [];
+  for (const r of sorted) {
+    const existing = deduped.find(x => x.minQty === r.minQty);
+    if (existing) existing.percent = r.percent;
+    else deduped.push(r);
+  }
+  return {
+    enabled: Boolean(obj.enabled),
+    label: clean(obj.label, 60) || 'Quantity Discount',
+    rules: deduped.length ? deduped.slice(0, 5) : [{ minQty: 3, percent: 10 }],
+    updatedAt: nowIso(),
+  };
+}
+
+function evaluateQuantityDiscount(cfgRaw: unknown, totalQty: number, subtotal: number) {
+  const cfg = normalizeQuantityDiscount(cfgRaw);
+  if (!cfg.enabled || !cfg.rules.length || totalQty <= 0 || subtotal <= 0) {
+    return { amount: 0, percent: 0, minQty: 0, label: cfg.label };
+  }
+  let matched: { minQty: number; percent: number } | null = null;
+  for (const rule of cfg.rules) {
+    if (totalQty >= rule.minQty) matched = rule;
+  }
+  if (!matched) return { amount: 0, percent: 0, minQty: 0, label: cfg.label };
+  return {
+    amount: Math.round((subtotal * matched.percent) / 100),
+    percent: matched.percent,
+    minQty: matched.minQty,
+    label: cfg.label,
+  };
+}
+
 const readExpectedAdminKey = async (): Promise<string> => {
   try {
     return (
@@ -4674,6 +4725,8 @@ export const handler = router(withErrors({
           whatsapp: b.whatsapp || '',
           telegram: b.telegram || '',
           email: b.email || '',
+          quantityDiscount: b.quantityDiscount || null,
+          preorder: b.preorder || null,
           site: b.site || {},
         },
         products,
@@ -5291,6 +5344,9 @@ export const handler = router(withErrors({
       if (input.preorder !== undefined) {
         next.preorder = normalizePreorderSettings(input.preorder);
       }
+      if (input.quantityDiscount !== undefined) {
+        next.quantityDiscount = normalizeQuantityDiscount(input.quantityDiscount);
+      }
       await db.update('businesses', [{ id: b.id, record: next }]);
       return json(publicBusiness(next));
     },
@@ -5322,7 +5378,12 @@ export const handler = router(withErrors({
         description: String(input.description || ''),
         image: input.image || null,
         studio: studioOf(input.studio, b),
-        options: input.options || [],
+        options: Array.isArray(input.options)
+          ? input.options.map(x => clean(x, 60)).filter(Boolean)
+          : [],
+        colors: Array.isArray(input.colors)
+          ? input.colors.map(x => clean(x, 60)).filter(Boolean)
+          : [],
         status: input.status || 'active',
       };
       if (JSON.stringify(product).length > 2000000)
@@ -5359,7 +5420,18 @@ export const handler = router(withErrors({
           input.studio === undefined
             ? current.studio || null
             : studioOf(input.studio, b),
-        options: input.options ?? current.options,
+        options:
+          input.options === undefined
+            ? current.options
+            : Array.isArray(input.options)
+              ? input.options.map(x => clean(x, 60)).filter(Boolean)
+              : [],
+        colors:
+          input.colors === undefined
+            ? current.colors || []
+            : Array.isArray(input.colors)
+              ? input.colors.map(x => clean(x, 60)).filter(Boolean)
+              : [],
         status: input.status ?? current.status,
       };
       if (JSON.stringify(next).length > 2000000)
@@ -6474,15 +6546,19 @@ export const handler = router(withErrors({
       );
       if (!zone) return error('We do not deliver to that state yet.', 400);
       const subtotal = items.reduce((total, row) => total + row.price * row.quantity, 0);
-      let discount = 0;
+      const totalQty = items.reduce((sum, row) => sum + Number(row.quantity || 0), 0);
+      const bulk = evaluateQuantityDiscount(business.quantityDiscount, totalQty, subtotal);
+      const bulkDiscount = Math.min(subtotal, bulk.amount);
+      let promoDiscount = 0;
       let promoCode = '';
       const code = clean(input.code, 40).toUpperCase();
       if (code) {
         const promo = await promoFor(business, code, subtotal);
         if (promo.issue) return error(promo.issue, 400);
-        discount = discountOf(promo, subtotal);
+        promoDiscount = discountOf(promo, Math.max(0, subtotal - bulkDiscount));
         promoCode = code;
       }
+      const discount = Math.min(subtotal, bulkDiscount + promoDiscount);
       const fee = Number(zone.fee || 0);
       const settings = await paymentSettingsFor(business.id);
       const hasFlw = Boolean(settings?.secretKey) && settings?.flwOn !== false;
@@ -6532,6 +6608,8 @@ export const handler = router(withErrors({
         items,
         subtotal,
         discount,
+        bulkDiscount,
+        bulkDiscountPercent: bulk.percent,
         delivery_fee: fee,
         deliveryPayLater: feeLater,
         total,

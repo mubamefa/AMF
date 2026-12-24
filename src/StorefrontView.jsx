@@ -26,6 +26,10 @@ import {
   dayShortFromIso,
   formatTimeLabel,
 } from './StorefrontAtelier';
+import {
+  NOTICE_MODAL_TEMPLATES,
+  cssColorForName,
+} from './storeExtras';
 
 const money = value => '₦' + Number(value || 0).toLocaleString('en-NG');
 const onlyDigits = value =>
@@ -82,6 +86,8 @@ export default function StorefrontView({
   changeQty,
   subtotal,
   discount,
+  bulkDiscount,
+  promoDiscount,
   promo,
   code,
   setCode,
@@ -115,6 +121,12 @@ export default function StorefrontView({
   isWearableStore,
   updateCartVariant,
   sizeList,
+  colour,
+  setColour,
+  colorList,
+  noticeModal,
+  showNoticeModal,
+  dismissNoticeModal,
   addProduct,
   shareProduct,
   copyLink,
@@ -248,6 +260,15 @@ export default function StorefrontView({
     'Thoughtful pieces curated with care, delivered reliably across Nigeria.';
   const heroCta = siteCfg.button || 'SHOP THE COLLECTION';
   const totalCartQty = cart.reduce((sum, row) => sum + row.q, 0);
+  const resolvedBulk = bulkDiscount || { amount: 0, percent: 0, minQty: 0, label: 'Quantity Discount', nextRule: null, rules: [] };
+  const resolvedPromoDiscount =
+    typeof promoDiscount === 'number'
+      ? promoDiscount
+      : Math.max(0, Number(discount || 0) - Number(resolvedBulk.amount || 0));
+  const activeNoticeModal = noticeModal?.enabled ? noticeModal : null;
+  const activeNoticeTpl = activeNoticeModal
+    ? NOTICE_MODAL_TEMPLATES[activeNoticeModal.template] || NOTICE_MODAL_TEMPLATES.welcome
+    : null;
   const zones = data.delivery || [];
   const paySummary = [
     methods.flutterwave && 'Card & transfer',
@@ -1319,6 +1340,32 @@ export default function StorefrontView({
               </div>
             )}
 
+            {resolvedBulk.rules?.length > 0 && (
+              <div
+                style={{
+                  margin: '14px 0 18px',
+                  padding: '10px 14px',
+                  borderRadius: 10,
+                  background: '#ecfdf5',
+                  border: '1px solid #a7f3d0',
+                  color: '#065f46',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  alignItems: 'center',
+                }}
+              >
+                <span>% {resolvedBulk.label || 'Quantity Discount'}:</span>
+                <span>
+                  {resolvedBulk.rules
+                    .map(r => `Buy ${r.minQty}+ items → ${r.percent}% off`)
+                    .join(' · ')}
+                </span>
+              </div>
+            )}
+
             <div className='amf-filter-bar'>
               <div className='amf-cat-pills'>
                 {categories.map(value => (
@@ -1772,6 +1819,40 @@ export default function StorefrontView({
                 </div>
               )}
 
+              {Array.isArray(colorList) && colorList.length > 0 && (
+                <div className='amf-option-row'>
+                  <b>SELECT COLOR</b>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {colorList.map(value => {
+                      const dot = cssColorForName(value);
+                      const active = colour === value;
+                      return (
+                        <button
+                          type='button'
+                          key={value}
+                          className={active ? 'chosen' : ''}
+                          onClick={() => setColour && setColour(value)}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}
+                        >
+                          {dot && (
+                            <span
+                              style={{
+                                width: 12,
+                                height: 12,
+                                borderRadius: '50%',
+                                background: dot,
+                                border: '1px solid rgba(15,23,42,0.25)',
+                              }}
+                            />
+                          )}
+                          <span>{value}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {isService && (
                 <div className='amf-option-row' style={{ marginBottom: 16 }}>
                   <b>CHOOSE AVAILABLE DATE &amp; TIME</b>
@@ -2042,10 +2123,24 @@ export default function StorefrontView({
                   <span>Subtotal</span>
                   <b>{money(subtotal)}</b>
                 </div>
-                {discount > 0 && (
+                {resolvedBulk.amount > 0 && (
+                  <div className='amf-summary-line' style={{ color: '#047857' }}>
+                    <span>
+                      {resolvedBulk.label} ({resolvedBulk.percent}% off · {resolvedBulk.minQty}+ items)
+                    </span>
+                    <b>−{money(resolvedBulk.amount)}</b>
+                  </div>
+                )}
+                {!resolvedBulk.amount && resolvedBulk.nextRule && (
+                  <div style={{ fontSize: 12, color: '#0f766e', background: '#f0fdf4', padding: '7px 10px', borderRadius: 8, margin: '6px 0' }}>
+                    Add {Math.max(1, resolvedBulk.nextRule.minQty - totalCartQty)} more item(s) to unlock{' '}
+                    <b>{resolvedBulk.nextRule.percent}% off</b> automatically!
+                  </div>
+                )}
+                {resolvedPromoDiscount > 0 && promo && (
                   <div className='amf-summary-line'>
                     <span>{promo.name}</span>
-                    <b>−{money(discount)}</b>
+                    <b>−{money(resolvedPromoDiscount)}</b>
                   </div>
                 )}
                 <div className='amf-summary-line'>
@@ -2290,10 +2385,24 @@ export default function StorefrontView({
                   <span>Subtotal</span>
                   <b>{money(subtotal)}</b>
                 </div>
-                {discount > 0 && (
+                {resolvedBulk.amount > 0 && (
+                  <div className='amf-summary-line' style={{ color: '#047857' }}>
+                    <span>
+                      {resolvedBulk.label} ({resolvedBulk.percent}% off · {resolvedBulk.minQty}+ items)
+                    </span>
+                    <b>−{money(resolvedBulk.amount)}</b>
+                  </div>
+                )}
+                {!resolvedBulk.amount && resolvedBulk.nextRule && (
+                  <div style={{ fontSize: 12, color: '#0f766e', background: '#f0fdf4', padding: '7px 10px', borderRadius: 8, margin: '6px 0' }}>
+                    Add {Math.max(1, resolvedBulk.nextRule.minQty - totalCartQty)} more item(s) to unlock{' '}
+                    <b>{resolvedBulk.nextRule.percent}% off</b>!
+                  </div>
+                )}
+                {resolvedPromoDiscount > 0 && promo && (
                   <div className='amf-summary-line'>
                     <span>{promo.name}</span>
-                    <b>−{money(discount)}</b>
+                    <b>−{money(resolvedPromoDiscount)}</b>
                   </div>
                 )}
                 <div className='amf-summary-line'>
@@ -2395,6 +2504,101 @@ export default function StorefrontView({
               <X size={18} />
             </button>
             {renderPreorderForm(preorderTarget, true)}
+          </div>
+        </div>
+      )}
+      {showNoticeModal && activeNoticeModal && activeNoticeTpl && (
+        <div
+          role='dialog'
+          aria-modal='true'
+          aria-label={activeNoticeModal.title}
+          onClick={dismissNoticeModal}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9998,
+            background: 'rgba(15, 23, 42, 0.58)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              borderRadius: 16,
+              overflow: 'hidden',
+              background: '#fff',
+              border: `1px solid ${activeNoticeTpl.accentBorder}`,
+              boxShadow: '0 24px 56px rgba(15, 23, 42, 0.28)',
+              position: 'relative',
+            }}
+          >
+            <div style={{ background: activeNoticeTpl.headerBg, color: '#fff', padding: '20px 22px', position: 'relative' }}>
+              <button
+                type='button'
+                aria-label='Close notification'
+                onClick={dismissNoticeModal}
+                style={{
+                  position: 'absolute',
+                  top: 12,
+                  right: 12,
+                  border: 0,
+                  background: 'rgba(255,255,255,0.18)',
+                  color: '#fff',
+                  borderRadius: 999,
+                  width: 30,
+                  height: 30,
+                  display: 'grid',
+                  placeItems: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <X size={16} />
+              </button>
+              <span
+                style={{
+                  display: 'inline-block',
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  letterSpacing: '0.12em',
+                  padding: '3px 9px',
+                  borderRadius: 999,
+                  background: 'rgba(255,255,255,0.2)',
+                  color: '#fff',
+                  marginBottom: 8,
+                }}
+              >
+                {(activeNoticeModal.badge || activeNoticeTpl.badge).toUpperCase()}
+              </span>
+              <h2 style={{ margin: 0, fontSize: 22, color: '#fff', paddingRight: 28 }}>
+                {activeNoticeModal.title}
+              </h2>
+            </div>
+            <div style={{ padding: '20px 22px', display: 'grid', gap: 16 }}>
+              <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.6, color: '#334155' }}>
+                {activeNoticeModal.message}
+              </p>
+              <button
+                type='button'
+                onClick={dismissNoticeModal}
+                style={{
+                  background: activeNoticeTpl.buttonBg,
+                  color: '#fff',
+                  border: 0,
+                  borderRadius: btnRadius || '10px',
+                  padding: '12px 20px',
+                  fontWeight: 700,
+                  fontSize: 13.5,
+                  cursor: 'pointer',
+                }}
+              >
+                {activeNoticeModal.ctaLabel}
+              </button>
+            </div>
           </div>
         </div>
       )}

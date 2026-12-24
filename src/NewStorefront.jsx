@@ -9,6 +9,11 @@ import {
   nextAvailableDateIso,
 } from './StorefrontAtelier';
 import './AtelierStyles.css';
+import {
+  evaluateQuantityDiscount,
+  formatVariantLabel,
+  normalizeNoticeModal,
+} from './storeExtras';
 
 const SIZEABLE_ITEM_RE = /cloth|fashion|apparel|wear|dress|shirt|trouser|jean|pant|skirt|gown|suit|ankara|kaftan|shoe|footwear|sneaker|heel|sandal|boot|loafer|slipper|tailor|jersey|hoodie|jacket|bag|cap|hat/i;
 const money = value => '₦' + Number(value || 0).toLocaleString('en-NG');
@@ -749,7 +754,8 @@ export default function NewStorefront({
   const [size, setSize] = useState('One size');
   const [customSize, setCustomSize] = useState('');
   const [useCustomSize, setUseCustomSize] = useState(false);
-  const [colour, setColour] = useState('Default');
+  const [colour, setColour] = useState('');
+  const [noticeDismissedKey, setNoticeDismissedKey] = useState('');
   const [saved, setSaved] = useState([]);
   const [state, setState] = useState('');
   const [form, setForm] = useState({
@@ -915,6 +921,7 @@ export default function NewStorefront({
     setSize((found.options && found.options[0]) || '');
     setCustomSize('');
     setUseCustomSize(false);
+    setColour((found.colors && found.colors[0]) || '');
     setView('product');
     setEntered(true);
   }, [data]);
@@ -994,12 +1001,20 @@ export default function NewStorefront({
   const states = data.delivery || [];
   const activeState = state || states[0]?.state || '';
   const delivery = states.find(row => row.state === activeState)?.fee || 0;
+  const totalCartQty = cart.reduce((sum, row) => sum + Number(row.q || 0), 0);
   const subtotal = cart.reduce((sum, row) => sum + row.price * row.q, 0);
-  const discount = promo
+  const bulkDiscount = evaluateQuantityDiscount(
+    business.quantityDiscount,
+    totalCartQty,
+    subtotal
+  );
+  const afterBulk = Math.max(0, subtotal - bulkDiscount.amount);
+  const promoDiscount = promo
     ? promo.type === 'fixed'
-      ? Math.min(Math.round(promo.value), subtotal)
-      : Math.round((subtotal * promo.value) / 100)
+      ? Math.min(Math.round(promo.value), afterBulk)
+      : Math.round((afterBulk * promo.value) / 100)
     : 0;
+  const discount = Math.min(subtotal, bulkDiscount.amount + promoDiscount);
   const methods = data.methods || {
     flutterwave: Boolean(data.online),
     bank: null,
@@ -1121,10 +1136,19 @@ export default function NewStorefront({
       notify('Enter your custom size (e.g. EU 43, UK 9, XXL)');
       return false;
     }
-    const chosenVariant = useCustomSize
+    const chosenSize = useCustomSize
       ? customSize.trim()
-      : customSize.trim() || size || undefined;
-    add({ ...product, q: 1, variant: chosenVariant });
+      : customSize.trim() || size || '';
+    const chosenColor = colorList.length
+      ? colour || colorList[0] || ''
+      : '';
+    const chosenVariant = formatVariantLabel(chosenSize, chosenColor) || undefined;
+    add({
+      ...product,
+      q: 1,
+      variant: chosenVariant,
+      color: chosenColor || undefined,
+    });
     notify('Added to your cart');
     return true;
   };
@@ -1285,12 +1309,18 @@ export default function NewStorefront({
       return notify('Enter your custom size (e.g. EU 43, UK 9, XXL)');
     }
     const qty = Math.max(1, Math.min(99, Math.floor(Number(preorderForm.quantity) || 1)));
-    const chosenVariant =
+    const chosenSize =
       item === product
         ? useCustomSize
           ? customSize.trim()
           : customSize.trim() || preorderForm.variant || size
         : preorderForm.variant;
+    const chosenColor =
+      item === product && colorList.length
+        ? colour || colorList[0] || ''
+        : '';
+    const chosenVariant =
+      formatVariantLabel(chosenSize, chosenColor) || chosenSize;
 
     setForm(curr => ({
       ...curr,
@@ -1334,6 +1364,28 @@ export default function NewStorefront({
     setSearch(false);
   };
   const sizeList = Array.isArray(product?.options) ? product.options : [];
+  const colorList = Array.isArray(product?.colors) ? product.colors : [];
+  const noticeModal = normalizeNoticeModal(business.site?.noticeModal);
+  const noticeSessionKey = noticeModal.enabled
+    ? `mile_notice_${slug}_${noticeModal.template}_${noticeModal.title}_${noticeModal.message}`
+    : '';
+  const noticeAlreadyClosed = (() => {
+    if (!noticeSessionKey) return true;
+    if (noticeDismissedKey === noticeSessionKey) return true;
+    try {
+      return !data.demo && sessionStorage.getItem(noticeSessionKey) === '1';
+    } catch {
+      return false;
+    }
+  })();
+  const showNoticeModal = Boolean(noticeModal.enabled && entered && !noticeAlreadyClosed);
+  const dismissNoticeModal = () => {
+    if (!noticeSessionKey) return;
+    setNoticeDismissedKey(noticeSessionKey);
+    try {
+      if (!data.demo) sessionStorage.setItem(noticeSessionKey, '1');
+    } catch {}
+  };
   const isWearableStore = SIZEABLE_ITEM_RE.test(String(business.category || ''));
   const supportsCustomSize = Boolean(
     product &&
@@ -1365,7 +1417,7 @@ export default function NewStorefront({
     setSize((row.options && row.options[0]) || '');
     setCustomSize('');
     setUseCustomSize(false);
-    setColour('Default');
+    setColour((row.colors && row.colors[0]) || '');
     setPreorderDone(null);
     setPreorderTarget(null);
     setView('product');
@@ -1435,6 +1487,8 @@ export default function NewStorefront({
       changeQty={changeQty}
       subtotal={subtotal}
       discount={discount}
+      bulkDiscount={bulkDiscount}
+      promoDiscount={promoDiscount}
       promo={promo}
       code={code}
       setCode={setCode}
@@ -1468,6 +1522,12 @@ export default function NewStorefront({
       isWearableStore={isWearableStore}
       updateCartVariant={updateCartVariant}
       sizeList={sizeList}
+      colour={colour}
+      setColour={setColour}
+      colorList={colorList}
+      noticeModal={noticeModal}
+      showNoticeModal={showNoticeModal}
+      dismissNoticeModal={dismissNoticeModal}
       addProduct={addProduct}
       shareProduct={shareProduct}
       copyLink={copyLink}
