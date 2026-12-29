@@ -465,3 +465,280 @@ export async function testWhoGoHostConnection(config: WhoGoHostConfig) {
     checkedCount: check.results.length,
   };
 }
+
+export type CloudflareProvisionResult = {
+  ok: boolean;
+  skipped?: boolean;
+  zoneId?: string;
+  nameservers: string[];
+  workerAttached?: boolean;
+  error?: string;
+};
+
+async function cfRequest(
+  apiToken: string,
+  path: string,
+  method = 'GET',
+  body?: Record<string, unknown>
+): Promise<{ ok: boolean; status: number; result?: any; error?: string }> {
+  try {
+    const res = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${apiToken.trim()}`,
+        'Content-Type': 'application/json',
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const json = (await res.json().catch(() => null)) as Record<string, any> | null;
+    const ok = Boolean(res.ok && json?.success !== false);
+    const errMsg =
+      (Array.isArray(json?.errors) && json.errors[0]?.message) ||
+      json?.message ||
+      (!ok ? `Cloudflare HTTP ${res.status}` : '');
+    return { ok, status: res.status, result: json?.result, error: errMsg || undefined };
+  } catch (err: any) {
+    return {
+      ok: false,
+      status: 0,
+      error: String(err?.message || 'Could not reach Cloudflare API.'),
+    };
+  }
+}
+
+export const DEFAULT_CLOUDFLARE_WORKER_NAME = 'amf-domain-proxy';
+
+export function buildProxyWorkerSource(originHost = 'amf-tkdq.onrender.com'): string {
+  const safeHost = String(originHost || 'amf-tkdq.onrender.com')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .split('/')[0] || 'amf-tkdq.onrender.com';
+  return `export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    const origHost = url.hostname;
+    url.hostname = ${JSON.stringify(safeHost)};
+    const headers = new Headers(request.headers);
+    headers.set('x-amf-host', origHost);
+    return fetch(new Request(url.toString(), {
+      method: request.method,
+      headers,
+      body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+      redirect: 'manual',
+    }));
+  }
+};
+`;
+}
+
+export async function ensureCloudflareWorker(params: {
+  apiToken: string;
+  accountId: string;
+  workerName?: string;
+  originHost?: string;
+}): Promise<{ ok: boolean; workerName: string; error?: string }> {
+  const apiToken = String(params.apiToken || '').trim();
+  const accountId = String(params.accountId || '').trim();
+  const workerName =
+    String(params.workerName || DEFAULT_CLOUDFLARE_WORKER_NAME).trim() ||
+    DEFAULT_CLOUDFLARE_WORKER_NAME;
+  if (!apiToken || !accountId) {
+    return { ok: false, workerName, error: 'Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID.' };
+  }
+  const source = buildProxyWorkerSource(params.originHost || 'amf-tkdq.onrender.com');
+  const form = new FormData();
+  form.append(
+    'metadata',
+    new Blob(
+      [
+        JSON.stringify({
+          main_module: 'worker.js',
+          compatibility_date: '2024-09-23',
+        }),
+      ],
+      { type: 'application/json' }
+    ),
+    'metadata.json'
+  );
+  form.append(
+    'worker.js',
+    new Blob([source], { type: 'application/javascript+module' }),
+    'worker.js'
+  );
+
+  try {
+    const res = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(workerName)}`,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+        },
+        body: form,
+      }
+    );
+    const json = (await res.json().catch(() => null)) as Record<string, any> | null;
+    const ok = Boolean(res.ok && json?.success !== false);
+    const errMsg =
+      (Array.isArray(json?.errors) && json.errors[0]?.message) ||
+      json?.message ||
+      (!ok ? `Cloudflare Worker upload HTTP ${res.status}` : '');
+    return { ok, workerName, error: errMsg || undefined };
+  } catch (err: any) {
+    return {
+      ok: false,
+      workerName,
+      error: String(err?.message || 'Could not upload Worker script to Cloudflare.'),
+    };
+  }
+}
+
+export async function provisionCloudflareZone(params: {
+  apiToken: string;
+  accountId: string;
+  workerName?: string;
+  originHost?: string;
+  domain: string;
+}): Promise<CloudflareProvisionResult> {
+  const apiToken = String(params.apiToken || '').trim();
+  const accountId = String(params.accountId || '').trim();
+  const workerName =
+    String(params.workerName || DEFAULT_CLOUDFLARE_WORKER_NAME).trim() ||
+    DEFAULT_CLOUDFLARE_WORKER_NAME;
+  const domain = normalizeDomainName(params.domain);
+  if (!apiToken || !accountId || !domain) {
+    return { ok: false, skipped: true, nameservers: [] };
+  }
+
+  // Ensure the reverse-proxy Worker script exists in the Cloudflare account
+  await ensureCloudflareWorker({
+    apiToken,
+    accountId,
+    workerName,
+    originHost: params.originHost,
+  }).catch(() => null);
+
+  let zone: any = null;
+  const existing = await cfRequest(
+    apiToken,
+    `/zones?name=${encodeURIComponent(domain)}&account.id=${encodeURIComponent(accountId)}`,
+    'GET'
+  );
+  if (existing.ok && Array.isArray(existing.result) && existing.result.length) {
+    zone = existing.result[0];
+  } else {
+    const created = await cfRequest(apiToken, '/zones', 'POST', {
+      name: domain,
+      account: { id: accountId },
+      jump_start: false,
+      type: 'full',
+    });
+    if (!created.ok || !created.result?.id) {
+      return {
+        ok: false,
+        nameservers: [],
+        error: created.error || 'Could not add domain zone to Cloudflare.',
+      };
+    }
+    zone = created.result;
+  }
+
+  const zoneId = String(zone.id);
+  const nameservers = Array.isArray(zone.name_servers)
+    ? zone.name_servers.map(String).filter(Boolean)
+    : [];
+
+  // Ensure proxied A records pointing to 192.0.2.1 for @ and www so Cloudflare Worker handles traffic
+  const recordsRes = await cfRequest(
+    apiToken,
+    `/zones/${encodeURIComponent(zoneId)}/dns_records?per_page=100`,
+    'GET'
+  );
+  const existingRecords = Array.isArray(recordsRes.result) ? recordsRes.result : [];
+  const wantedHosts = [domain, `www.${domain}`];
+  for (const hostName of wantedHosts) {
+    let hasValid = false;
+    for (const rec of existingRecords) {
+      if (String(rec.name || '').toLowerCase() !== hostName) continue;
+      if (!['A', 'AAAA', 'CNAME'].includes(String(rec.type || ''))) continue;
+      if (rec.type === 'A' && rec.content === '192.0.2.1' && rec.proxied === true) {
+        hasValid = true;
+      } else if (rec.id) {
+        await cfRequest(
+          apiToken,
+          `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(String(rec.id))}`,
+          'DELETE'
+        ).catch(() => null);
+      }
+    }
+    if (!hasValid) {
+      await cfRequest(
+        apiToken,
+        `/zones/${encodeURIComponent(zoneId)}/dns_records`,
+        'POST',
+        {
+          type: 'A',
+          name: hostName,
+          content: '192.0.2.1',
+          ttl: 1,
+          proxied: true,
+        }
+      );
+    }
+  }
+
+  // Set SSL/TLS encryption mode to Full so Cloudflare connects over HTTPS to Render
+  await cfRequest(apiToken, `/zones/${encodeURIComponent(zoneId)}/settings/ssl`, 'PATCH', {
+    value: 'full',
+  }).catch(() => null);
+
+  let workerAttached = false;
+  if (workerName) {
+    const routesRes = await cfRequest(
+      apiToken,
+      `/zones/${encodeURIComponent(zoneId)}/workers/routes`,
+      'GET'
+    );
+    const existingRoutes = Array.isArray(routesRes.result) ? routesRes.result : [];
+    let okCount = 0;
+    for (const pattern of [`${domain}/*`, `www.${domain}/*`]) {
+      const match = existingRoutes.find((r: any) => String(r.pattern) === pattern);
+      if (match && String(match.script) === workerName) {
+        okCount++;
+        continue;
+      }
+      if (match?.id) {
+        const putRes = await cfRequest(
+          apiToken,
+          `/zones/${encodeURIComponent(zoneId)}/workers/routes/${encodeURIComponent(String(match.id))}`,
+          'PUT',
+          { pattern, script: workerName }
+        );
+        if (putRes.ok) okCount++;
+      } else {
+        const postRes = await cfRequest(
+          apiToken,
+          `/zones/${encodeURIComponent(zoneId)}/workers/routes`,
+          'POST',
+          { pattern, script: workerName }
+        );
+        if (postRes.ok) okCount++;
+      }
+    }
+    workerAttached = okCount === 2;
+  }
+
+  // Best-effort activation check
+  await cfRequest(
+    apiToken,
+    `/zones/${encodeURIComponent(zoneId)}/activation_check`,
+    'PUT'
+  ).catch(() => null);
+
+  return {
+    ok: true,
+    zoneId,
+    nameservers,
+    workerAttached,
+  };
+}

@@ -30,7 +30,11 @@ import {
   registerDomain,
   renewDomain,
   getDomainInfo,
+  updateNameservers,
   saveDomainDnsRecords,
+  DEFAULT_CLOUDFLARE_WORKER_NAME,
+  ensureCloudflareWorker,
+  provisionCloudflareZone,
   testWhoGoHostConnection,
   type WhoGoHostConfig,
   type DomainTldPrice,
@@ -1990,6 +1994,41 @@ const activateCustomDomainForBusiness = async (
   return { ...nextRecord, id };
 };
 
+const getCloudflareConfig = async () => {
+  const apiToken = await safeSecret('CLOUDFLARE_API_TOKEN');
+  const accountId = await safeSecret('CLOUDFLARE_ACCOUNT_ID');
+  const workerName =
+    (await safeSecret('CLOUDFLARE_WORKER_NAME')) || DEFAULT_CLOUDFLARE_WORKER_NAME;
+  const renderHost =
+    clean(process.env.RENDER_EXTERNAL_HOSTNAME, 140) ||
+    (() => {
+      try {
+        const u = process.env.RENDER_EXTERNAL_URL
+          ? new URL(process.env.RENDER_EXTERNAL_URL).hostname
+          : '';
+        return u || '';
+      } catch {
+        return '';
+      }
+    })() ||
+    'amf-tkdq.onrender.com';
+  return { apiToken, accountId, workerName, originHost: renderHost };
+};
+
+const attachDomainToCloudflare = async (domain: string) => {
+  const cf = await getCloudflareConfig();
+  if (!cf.apiToken || !cf.accountId) {
+    return { ok: false, skipped: true, nameservers: [] as string[] };
+  }
+  return provisionCloudflareZone({
+    apiToken: cf.apiToken,
+    accountId: cf.accountId,
+    workerName: cf.workerName,
+    originHost: cf.originHost,
+    domain,
+  });
+};
+
 const attachDomainToRender = async (domain: string): Promise<{ ok: boolean; reason?: string }> => {
   const apiKey = await safeSecret('RENDER_API_KEY');
   const serviceId = await safeSecret('RENDER_SERVICE_ID');
@@ -2121,10 +2160,28 @@ const provisionPaidDomain = async (
     }
   }
 
-  const dnsSync = useLiveRegistrar
-    ? await saveDomainDnsRecords(cfg, domain).catch(() => ({ ok: false }))
-    : { ok: false };
-  const renderSync = await attachDomainToRender(domain).catch(() => ({ ok: false }));
+  const cfSync = await attachDomainToCloudflare(domain).catch(() => ({
+    ok: false,
+    skipped: true,
+    nameservers: [] as string[],
+    workerAttached: false,
+  }));
+  if (cfSync.ok && cfSync.nameservers.length >= 2) {
+    const cfSet = cfSync.nameservers.map(n => n.toLowerCase()).join(',');
+    const curSet = nameservers.map(n => String(n).toLowerCase()).join(',');
+    if (useLiveRegistrar && cfSet !== curSet) {
+      await updateNameservers(cfg, domain, cfSync.nameservers).catch(() => null);
+    }
+    nameservers = cfSync.nameservers;
+  }
+
+  const dnsSync =
+    useLiveRegistrar && cfSync.skipped
+      ? await saveDomainDnsRecords(cfg, domain).catch(() => ({ ok: false }))
+      : { ok: Boolean(cfSync.ok) };
+  const renderSync = cfSync.ok
+    ? { ok: false }
+    : await attachDomainToRender(domain).catch(() => ({ ok: false }));
 
   const updatedBiz = await activateCustomDomainForBusiness(business, domain, {
     years,
@@ -2145,6 +2202,8 @@ const provisionPaidDomain = async (
         registrarOrderId,
         nameservers,
         dnsSynced: Boolean(dnsSync.ok),
+        cloudflareZoneId: cfSync.zoneId || oRest.cloudflareZoneId || '',
+        cloudflareSynced: Boolean(cfSync.ok),
         renderSynced: Boolean(renderSync.ok),
         registrarError: '',
         expiresAt: updatedBiz.domainExpiresAt,
@@ -4226,6 +4285,7 @@ export const handler = router(withErrors({
       const a = await adminOnly(ctx);
       if (a.issue) return a.issue;
       const cfg = await getWhoGoHostConfig();
+      const cf = await getCloudflareConfig();
       const tlds = await getDomainTlds();
       const orders = await listAllDomainOrders(300);
       return json({
@@ -4239,9 +4299,36 @@ export const handler = router(withErrors({
           dnsCname: cfg.dnsCname || '',
           dnsIp: cfg.dnsIp || '',
         },
+        cloudflare: {
+          configured: Boolean(cf.apiToken && cf.accountId),
+          workerName: cf.workerName,
+          originHost: cf.originHost,
+        },
         tlds,
         orders,
       });
+    },
+  ],
+  'POST /api/admin/cloudflare/setup': [
+    async ctx => {
+      const a = await adminOnly(ctx);
+      if (a.issue) return a.issue;
+      const cf = await getCloudflareConfig();
+      if (!cf.apiToken || !cf.accountId) {
+        return error(
+          'Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Render Environment Variables first.',
+          400
+        );
+      }
+      const out = await ensureCloudflareWorker({
+        apiToken: cf.apiToken,
+        accountId: cf.accountId,
+        workerName: cf.workerName,
+        originHost: cf.originHost,
+      });
+      return out.ok
+        ? json({ ok: true, workerName: out.workerName, originHost: cf.originHost })
+        : error(out.error || 'Could not deploy Worker to Cloudflare.', 502);
     },
   ],
   'PUT /api/admin/whogohost': [
@@ -4312,8 +4399,8 @@ export const handler = router(withErrors({
       if (a.issue) return a.issue;
       const input = (ctx.body || {}) as RecordData;
       const action = clean(input.action, 24);
-      if (!['approve', 'provision', 'link', 'reject', 'renew'].includes(action))
-        return error('Choose approve, provision, link, reject, or renew.', 400);
+      if (!['approve', 'provision', 'link', 'sync', 'reject', 'renew'].includes(action))
+        return error('Choose approve, provision, link, sync, reject, or renew.', 400);
 
       const [order] = await rawDb.get<RecordData>('domain_orders', [ctx.params.id]);
       if (!order) return error('Domain order not found.', 404);
@@ -4371,10 +4458,10 @@ export const handler = router(withErrors({
         return json({ status: 'active', expiresAt: base.toISOString() });
       }
 
-      // approve, provision, or link already-registered domain
+      // approve, provision, sync, or link already-registered domain
       const fullOrder = { ...order, id: ctx.params.id };
       const prov = await provisionPaidDomain(b, fullOrder, owner, {
-        skipRegister: action === 'link',
+        skipRegister: action === 'link' || action === 'sync',
       });
       if (!prov.ok) {
         return json({ status: 'paid_pending_registrar', error: prov.error || 'Registrar failed' }, 200);

@@ -40,7 +40,19 @@ services:
       - key: WHOGOHOST_SANDBOX
         value: "false"
       - key: AMF_CUSTOM_DOMAIN_CNAME
-        value: amfforbusiness.ng
+        value: amf-tkdq.onrender.com
+      - key: AMF_CUSTOM_DOMAIN_IP
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_WORKER_NAME
+        value: amf-domain-proxy
+      - key: RENDER_API_KEY
+        sync: false
+      - key: RENDER_SERVICE_ID
+        sync: false
       - key: AMF_BANK_NAME
         sync: false
       - key: AMF_BANK_ACCOUNT_NAME

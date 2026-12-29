@@ -372,6 +372,8 @@ export default function AdminPortal({ auth, nav, onAuth, logout, onPricingUpdate
   const [wghTlds, setWghTlds] = useState([]);
   const [savingWgh, setSavingWgh] = useState(false);
   const [testingWgh, setTestingWgh] = useState(false);
+  const [cfStatus, setCfStatus] = useState({ configured: false, workerName: 'amf-domain-proxy', originHost: '' });
+  const [settingUpCf, setSettingUpCf] = useState(false);
   const [manualPayments, setManualPayments] = useState([]);
   const [tickets, setTickets] = useState([]);
   const [ticketFilter, setTicketFilter] = useState('All');
@@ -448,6 +450,7 @@ export default function AdminPortal({ auth, nav, onAuth, logout, onPricingUpdate
             dnsIp: d.config.dnsIp || '',
           });
         }
+        if (d.cloudflare) setCfStatus(d.cloudflare);
         if (Array.isArray(d.tlds)) setWghTlds(d.tlds);
         if (Array.isArray(d.orders)) setDomainOrders(d.orders);
       })
@@ -692,6 +695,23 @@ export default function AdminPortal({ auth, nav, onAuth, logout, onPricingUpdate
     }
   };
 
+  const setupCloudflareWorker = async () => {
+    setSettingUpCf(true);
+    setError('');
+    setNotice('');
+    try {
+      const out = await apiRequest('POST', '/api/admin/cloudflare/setup', token, {});
+      setNotice(
+        `Cloudflare Worker "${out.workerName}" is deployed & ready (proxying to ${out.originHost}).`
+      );
+      await loadWhoGoHost();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSettingUpCf(false);
+    }
+  };
+
   const approveStore = async row => {
     setBusyId(row.id);
     setError('');
@@ -743,7 +763,9 @@ export default function AdminPortal({ auth, nav, onAuth, logout, onPricingUpdate
             ? `Rejected domain transfer for ${row.domain}.`
             : action === 'renew'
               ? `Renewed ${row.domain} for 1 year.`
-              : `Domain ${row.domain} provisioned & linked to ${row.businessName || row.slug}.`
+              : action === 'sync'
+                ? `Synced DNS/Cloudflare & SSL routing for ${row.domain}.`
+                : `Domain ${row.domain} provisioned & linked to ${row.businessName || row.slug}.`
         );
       }
       setReasonModal(null);
@@ -2231,6 +2253,19 @@ export default function AdminPortal({ auth, nav, onAuth, logout, onPricingUpdate
                         <RefreshCw size={14} />{' '}
                         {testingWgh ? 'Testing API...' : 'Test WhoGoHost API'}
                       </button>
+                      <button
+                        type='button'
+                        className='adm-btn-secondary'
+                        disabled={settingUpCf}
+                        onClick={setupCloudflareWorker}
+                      >
+                        <Globe size={14} />{' '}
+                        {settingUpCf
+                          ? 'Setting up Cloudflare...'
+                          : cfStatus.configured
+                            ? `Deploy / Verify Cloudflare Worker (${cfStatus.workerName})`
+                            : 'Setup Cloudflare Worker'}
+                      </button>
                     </div>
                   </form>
                 </div>
@@ -2284,6 +2319,11 @@ export default function AdminPortal({ auth, nav, onAuth, logout, onPricingUpdate
                             </td>
                             <td>
                               <span className={`adm-badge ${row.status}`}>{row.status}</span>
+                              {row.cloudflareSynced && (
+                                <span className='adm-sub' style={{ color: '#047857' }}>
+                                  Cloudflare SSL + Worker synced
+                                </span>
+                              )}
                               {row.registrarError && (
                                 <span className='adm-sub' style={{ color: '#b91c1c' }}>
                                   {row.registrarError}
@@ -2333,6 +2373,14 @@ export default function AdminPortal({ auth, nav, onAuth, logout, onPricingUpdate
                                     >
                                       Visit store <ArrowUpRight size={13} />
                                     </a>
+                                    <button
+                                      type='button'
+                                      className='adm-btn-secondary'
+                                      disabled={busyId === row.id}
+                                      onClick={() => handleDomainOrderAction(row, 'sync')}
+                                    >
+                                      Sync Cloudflare &amp; DNS
+                                    </button>
                                     <button
                                       type='button'
                                       className='adm-btn-secondary'
