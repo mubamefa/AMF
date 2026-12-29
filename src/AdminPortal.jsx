@@ -2294,22 +2294,34 @@ export default function AdminPortal({ auth, nav, onAuth, logout, onPricingUpdate
                               <div className='adm-actions-row'>
                                 {(row.status === 'pending_review' ||
                                   row.status === 'paid_pending_registrar') && (
-                                  <button
-                                    type='button'
-                                    className='adm-btn-primary'
-                                    disabled={busyId === row.id}
-                                    onClick={() =>
-                                      handleDomainOrderAction(
-                                        row,
-                                        row.status === 'pending_review' ? 'approve' : 'provision'
-                                      )
-                                    }
-                                  >
-                                    <CheckCircle2 size={14} />{' '}
-                                    {row.status === 'pending_review'
-                                      ? 'Approve & Register'
-                                      : 'Retry WhoGoHost'}
-                                  </button>
+                                  <>
+                                    <button
+                                      type='button'
+                                      className='adm-btn-primary'
+                                      disabled={busyId === row.id}
+                                      onClick={() =>
+                                        handleDomainOrderAction(
+                                          row,
+                                          row.status === 'pending_review' ? 'approve' : 'provision'
+                                        )
+                                      }
+                                    >
+                                      <CheckCircle2 size={14} />{' '}
+                                      {row.status === 'pending_review'
+                                        ? 'Approve & Register'
+                                        : 'Retry WhoGoHost'}
+                                    </button>
+                                    {row.status === 'paid_pending_registrar' && (
+                                      <button
+                                        type='button'
+                                        className='adm-btn-secondary'
+                                        disabled={busyId === row.id}
+                                        onClick={() => handleDomainOrderAction(row, 'link')}
+                                      >
+                                        Link Existing Domain
+                                      </button>
+                                    )}
+                                  </>
                                 )}
                                 {row.status === 'active' && (
                                   <>

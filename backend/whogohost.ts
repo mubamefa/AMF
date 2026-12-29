@@ -305,11 +305,6 @@ export async function registerDomain(
     domain: normalizeDomainName(params.domain),
     regperiod: Math.max(1, Math.min(10, Number(params.years || 1))),
     nameservers,
-    addons: {
-      dnsmanagement: 1,
-      emailforwarding: 0,
-      idprotection: 0,
-    },
     contacts: {
       registrant: c,
       admin: c,
@@ -392,6 +387,68 @@ export async function updateNameservers(
     body
   );
   return { ok: res.ok, error: res.error };
+}
+
+export async function getDomainInfo(
+  config: WhoGoHostConfig,
+  domain: string
+): Promise<{ ok: boolean; domain: string; nameservers: string[]; error?: string }> {
+  const clean = normalizeDomainName(domain);
+  const res = await whogohostRequest(
+    config,
+    `/domains/${encodeURIComponent(clean)}/information`,
+    'GET'
+  );
+  if (!res.ok) return { ok: false, domain: clean, nameservers: [], error: res.error };
+  const nsObj =
+    res.data?.nameservers && typeof res.data.nameservers === 'object'
+      ? (res.data.nameservers as Record<string, unknown>)
+      : res.data || {};
+  const nameservers: string[] = [];
+  for (let i = 1; i <= 5; i++) {
+    const val = nsObj[`ns${i}`] || nsObj[`nameserver${i}`];
+    if (val) nameservers.push(String(val).trim());
+  }
+  return {
+    ok: true,
+    domain: String(res.data?.domain || clean),
+    nameservers,
+  };
+}
+
+export async function saveDomainDnsRecords(
+  config: WhoGoHostConfig,
+  domain: string
+): Promise<{ ok: boolean; unsupported?: boolean; error?: string }> {
+  const clean = normalizeDomainName(domain);
+  const cnameTarget = (config.dnsCname || 'amf-tkdq.onrender.com')
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+  const aIp = String(config.dnsIp || '').trim();
+  const dnsrecords: Array<{ hostname: string; type: string; address: string; priority?: string }> = [];
+  if (aIp) {
+    dnsrecords.push({ hostname: '@', type: 'A', address: aIp });
+  }
+  if (cnameTarget) {
+    dnsrecords.push({ hostname: 'www', type: 'CNAME', address: cnameTarget });
+    if (!aIp) {
+      dnsrecords.push({ hostname: '@', type: 'CNAME', address: cnameTarget });
+    }
+  }
+  if (!dnsrecords.length) {
+    return { ok: false, error: 'No DNS target IP or CNAME configured.' };
+  }
+  const res = await whogohostRequest(
+    config,
+    `/domains/${encodeURIComponent(clean)}/dns`,
+    'POST',
+    { dnsrecords }
+  );
+  if (!res.ok) {
+    const unsupported = /not supported/i.test(String(res.error || ''));
+    return { ok: false, unsupported, error: res.error };
+  }
+  return { ok: true };
 }
 
 export async function testWhoGoHostConnection(config: WhoGoHostConfig) {

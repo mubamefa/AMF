@@ -29,6 +29,8 @@ import {
   lookupDomains,
   registerDomain,
   renewDomain,
+  getDomainInfo,
+  saveDomainDnsRecords,
   testWhoGoHostConnection,
   type WhoGoHostConfig,
   type DomainTldPrice,
@@ -1988,62 +1990,141 @@ const activateCustomDomainForBusiness = async (
   return { ...nextRecord, id };
 };
 
+const attachDomainToRender = async (domain: string): Promise<{ ok: boolean; reason?: string }> => {
+  const apiKey = await safeSecret('RENDER_API_KEY');
+  const serviceId = await safeSecret('RENDER_SERVICE_ID');
+  if (!apiKey || !serviceId) {
+    return { ok: false, reason: 'RENDER_API_KEY / RENDER_SERVICE_ID not set' };
+  }
+  const cleanDom = normalizeDomainName(domain);
+  try {
+    for (const hostName of [cleanDom, `www.${cleanDom}`]) {
+      const addRes = await fetch(
+        `https://api.render.com/v1/services/${encodeURIComponent(serviceId)}/custom-domains`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ name: hostName }),
+        }
+      );
+      if (addRes.ok || addRes.status === 409) {
+        const added = await addRes.json().catch(() => null);
+        const domId = added?.id || hostName;
+        await fetch(
+          `https://api.render.com/v1/services/${encodeURIComponent(serviceId)}/custom-domains/${encodeURIComponent(String(domId))}/verify`,
+          {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${apiKey}` },
+          }
+        ).catch(() => null);
+      }
+    }
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, reason: String(err?.message || 'Render API call failed') };
+  }
+};
+
 const provisionPaidDomain = async (
   business: RecordData,
   order: RecordData,
-  owner?: RecordData
+  owner?: RecordData,
+  options: { skipRegister?: boolean } = {}
 ) => {
   const cfg = await getWhoGoHostConfig();
   const domain = normalizeDomainName(order.domain);
   const years = Math.max(1, Number(order.years || 1));
   const useLiveRegistrar = Boolean(!cfg.sandbox && cfg.email && cfg.apiKey);
-  let registrarOrderId = `SANDBOX-${randomUUID().slice(0, 8).toUpperCase()}`;
+  let registrarOrderId = String(
+    order.registrarOrderId || `SANDBOX-${randomUUID().slice(0, 8).toUpperCase()}`
+  );
   let nameservers = [...cfg.nameservers];
   let registrarMode: 'live' | 'sandbox' = 'sandbox';
 
   if (useLiveRegistrar) {
-    const contact = buildDomainContact(order.contact || {}, business, owner);
-    const reg = await registerDomain(cfg, {
+    const existingInfo = await getDomainInfo(cfg, domain).catch(() => ({
+      ok: false,
       domain,
-      years,
-      contact,
-      nameservers: cfg.nameservers,
-    });
-    if (!reg.ok) {
-      const { id: oid, ...oRest } = order;
-      await rawDb.update('domain_orders', [
-        {
-          id: String(oid),
-          record: {
-            ...oRest,
-            status: 'paid_pending_registrar',
-            registrar: 'whogohost',
-            registrarError: reg.error || 'WhoGoHost registration error',
-            updatedAt: nowIso(),
-          },
-        },
-      ]);
-      if (owner?.email) {
-        await mail(
-          String(owner.email),
-          `Payment received for ${domain} — completing registration`,
-          'Domain payment received',
-          `<p>We confirmed your payment of <b>${naira(order.amount)}</b> for <b>${esc(domain)}</b>.</p>
-          ${emailCallout('We encountered a temporary delay contacting WhoGoHost registrar. Our admin team has queued automatic retry and will notify you once DNS completes.', 'amber')}`,
-          'domain_status',
-          { badge: 'PROCESSING', badgeTone: 'amber' }
-        );
+      nameservers: [] as string[],
+    }));
+    if (existingInfo.ok) {
+      registrarOrderId = String(
+        order.registrarOrderId || `WGH-SYNC-${randomUUID().slice(0, 8).toUpperCase()}`
+      );
+      if (existingInfo.nameservers.length >= 2) {
+        nameservers = existingInfo.nameservers;
       }
-      return {
-        ok: false,
-        pendingRegistrar: true,
-        error: reg.error || 'WhoGoHost could not register the domain right now.',
-      };
+      registrarMode = 'live';
+    } else if (options.skipRegister) {
+      registrarOrderId = String(
+        order.registrarOrderId || `WGH-MANUAL-${randomUUID().slice(0, 8).toUpperCase()}`
+      );
+      registrarMode = 'live';
+    } else {
+      const contact = buildDomainContact(order.contact || {}, business, owner);
+      const reg = await registerDomain(cfg, {
+        domain,
+        years,
+        contact,
+        nameservers: cfg.nameservers,
+      });
+      if (!reg.ok) {
+        // Re-check once in case registrar registered the domain before returning an addon/partial error
+        const postInfo = await getDomainInfo(cfg, domain).catch(() => ({
+          ok: false,
+          domain,
+          nameservers: [] as string[],
+        }));
+        if (postInfo.ok) {
+          registrarOrderId = `WGH-SYNC-${randomUUID().slice(0, 8).toUpperCase()}`;
+          if (postInfo.nameservers.length >= 2) nameservers = postInfo.nameservers;
+          registrarMode = 'live';
+        } else {
+          const { id: oid, ...oRest } = order;
+          await rawDb.update('domain_orders', [
+            {
+              id: String(oid),
+              record: {
+                ...oRest,
+                status: 'paid_pending_registrar',
+                registrar: 'whogohost',
+                registrarError: reg.error || 'WhoGoHost registration error',
+                updatedAt: nowIso(),
+              },
+            },
+          ]);
+          if (owner?.email) {
+            await mail(
+              String(owner.email),
+              `Payment received for ${domain} — completing registration`,
+              'Domain payment received',
+              `<p>We confirmed your payment of <b>${naira(order.amount)}</b> for <b>${esc(domain)}</b>.</p>
+              ${emailCallout('We encountered a temporary delay contacting WhoGoHost registrar. Our admin team has queued automatic retry and will notify you once DNS completes.', 'amber')}`,
+              'domain_status',
+              { badge: 'PROCESSING', badgeTone: 'amber' }
+            );
+          }
+          return {
+            ok: false,
+            pendingRegistrar: true,
+            error: reg.error || 'WhoGoHost could not register the domain right now.',
+          };
+        }
+      } else {
+        registrarOrderId = reg.orderId || registrarOrderId;
+        nameservers = reg.nameservers;
+        registrarMode = 'live';
+      }
     }
-    registrarOrderId = reg.orderId || registrarOrderId;
-    nameservers = reg.nameservers;
-    registrarMode = 'live';
   }
+
+  const dnsSync = useLiveRegistrar
+    ? await saveDomainDnsRecords(cfg, domain).catch(() => ({ ok: false }))
+    : { ok: false };
+  const renderSync = await attachDomainToRender(domain).catch(() => ({ ok: false }));
 
   const updatedBiz = await activateCustomDomainForBusiness(business, domain, {
     years,
@@ -2063,6 +2144,8 @@ const provisionPaidDomain = async (
         registrarMode,
         registrarOrderId,
         nameservers,
+        dnsSynced: Boolean(dnsSync.ok),
+        renderSynced: Boolean(renderSync.ok),
         registrarError: '',
         expiresAt: updatedBiz.domainExpiresAt,
         activatedAt: nowIso(),
@@ -4229,8 +4312,8 @@ export const handler = router(withErrors({
       if (a.issue) return a.issue;
       const input = (ctx.body || {}) as RecordData;
       const action = clean(input.action, 24);
-      if (!['approve', 'provision', 'reject', 'renew'].includes(action))
-        return error('Choose approve, provision, reject, or renew.', 400);
+      if (!['approve', 'provision', 'link', 'reject', 'renew'].includes(action))
+        return error('Choose approve, provision, link, reject, or renew.', 400);
 
       const [order] = await rawDb.get<RecordData>('domain_orders', [ctx.params.id]);
       if (!order) return error('Domain order not found.', 404);
@@ -4288,9 +4371,11 @@ export const handler = router(withErrors({
         return json({ status: 'active', expiresAt: base.toISOString() });
       }
 
-      // approve or provision
+      // approve, provision, or link already-registered domain
       const fullOrder = { ...order, id: ctx.params.id };
-      const prov = await provisionPaidDomain(b, fullOrder, owner);
+      const prov = await provisionPaidDomain(b, fullOrder, owner, {
+        skipRegister: action === 'link',
+      });
       if (!prov.ok) {
         return json({ status: 'paid_pending_registrar', error: prov.error || 'Registrar failed' }, 200);
       }
