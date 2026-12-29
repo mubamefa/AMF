@@ -210,7 +210,12 @@ const server = http.createServer(async (req, res) => {
         .split(',')[0]
         .trim() || 'http';
     const hostHeader =
-      String(req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1')
+      String(
+        req.headers['x-amf-host'] ||
+          req.headers['x-forwarded-host'] ||
+          req.headers.host ||
+          '127.0.0.1'
+      )
         .split(',')[0]
         .trim() || '127.0.0.1';
     const url = new URL(req.url || '/', `${proto}://${hostHeader}`);
