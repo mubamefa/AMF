@@ -378,7 +378,7 @@ export async function updateNameservers(
   const clean = normalizeDomainName(domain);
   const body: Record<string, string> = {};
   nameservers.slice(0, 5).forEach((ns, i) => {
-    body[`nameserver${i + 1}`] = ns.trim();
+    body[`ns${i + 1}`] = ns.trim();
   });
   const res = await whogohostRequest(
     config,
