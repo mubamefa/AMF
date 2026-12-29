@@ -10673,7 +10673,11 @@ function APIApp() {
         />
       )
     ) : route === 'resolving-domain' ? (
-      <main className='mile-store' aria-busy='true' />
+      <main
+        className='mile-store'
+        aria-busy='true'
+        style={{ minHeight: '100vh', background: '#f8f5ed' }}
+      />
     ) : route === 'domain-error' ? (
       <main className='mile-store'>
         <section className='mile-empty'>
@@ -10702,6 +10706,12 @@ function APIApp() {
         customHostDomain={customHostDomain}
         isOwner={!!auth}
         token={auth?.token}
+        bootData={bootStore0?.slug === publicSlug ? bootStore0.initialData || null : null}
+        bootUnavailable={Boolean(
+          bootStore0?.slug === publicSlug &&
+            bootStore0.live === false &&
+            !hasValidStoredToken()
+        )}
       />
     ) : route === 'platform-admin' ? (
       <PlatformAdmin

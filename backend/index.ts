@@ -2479,6 +2479,59 @@ const activateSubscription = async (
   return { ...finalBusiness, _domainProvision: domainProvision };
 };
 
+const buildPublicStorePayload = async (
+  b: RecordData,
+  isOwner = false
+): Promise<RecordData> => {
+  const [allProducts, allDelivery, payCfg, methods] = await Promise.all([
+    rowsFor('products', b.id),
+    rowsFor('delivery', b.id),
+    paymentSettingsFor(b.id),
+    paymentMethodsFor(b),
+  ]);
+  const products = allProducts.filter(p => p.status !== 'hidden');
+  const delivery = allDelivery.filter(d => d.enabled);
+  return {
+    preview:
+      isOwner &&
+      (!b.published || !paymentIsActive(b) || Boolean(b.adminPaused)),
+    owner: isOwner,
+    live: isLive(b),
+    designPlan: planForTemplate(b.template),
+    needsUpgrade: !designCovered(b),
+    business: {
+      name: b.name,
+      slug: b.slug,
+      customDomain: b.customDomain || '',
+      category: b.category || '',
+      availability: b.availability || null,
+      template:
+        !isOwner && !designCovered(b)
+          ? String(b.template || '')
+              .replace('-modern', '-editorial')
+              .replace('-bold', '-editorial')
+          : b.template || 'fashion-clothing-editorial',
+      tagline: b.tagline || '',
+      description: b.description || '',
+      phone: b.phone || '',
+      whatsapp: b.whatsapp || '',
+      telegram: b.telegram || '',
+      email: b.email || '',
+      quantityDiscount: b.quantityDiscount || null,
+      preorder: b.preorder || null,
+      site: b.site || {},
+    },
+    products,
+    delivery: delivery.map(d => ({ state: d.state, fee: d.fee })),
+    online: Boolean(
+      (payCfg?.secretKey && payCfg?.flwOn !== false) ||
+        (payCfg?.paystackSecret && payCfg?.paystackOn !== false)
+    ),
+    methods,
+    deliveryAtCheckout: b.deliveryPaidAtCheckout !== false,
+  };
+};
+
 const withErrors = (routes: Record<string, Array<(ctx: any) => any>>) => {
   const out: Record<string, Array<(ctx: any) => any>> = {};
   for (const key of Object.keys(routes)) {
@@ -4878,53 +4931,7 @@ export const handler = router(withErrors({
             .catch(() => null);
         }
       }
-      const products = (await rowsFor('products', b.id)).filter(
-        p => p.status !== 'hidden'
-      );
-      const delivery = (await rowsFor('delivery', b.id)).filter(
-        d => d.enabled
-      );
-      return json({
-        preview:
-          isOwner &&
-          (!b.published || !paymentIsActive(b) || Boolean(b.adminPaused)),
-        owner: isOwner,
-        live: isLive(b),
-        designPlan: planForTemplate(b.template),
-        needsUpgrade: !designCovered(b),
-        business: {
-          name: b.name,
-          slug: b.slug,
-          customDomain: b.customDomain || '',
-          category: b.category || '',
-          availability: b.availability || null,
-          template:
-            !isOwner && !designCovered(b)
-              ? String(b.template || '')
-                  .replace('-modern', '-editorial')
-                  .replace('-bold', '-editorial')
-              : b.template || 'fashion-clothing-editorial',
-          tagline: b.tagline || '',
-          description: b.description || '',
-          phone: b.phone || '',
-          whatsapp: b.whatsapp || '',
-          telegram: b.telegram || '',
-          email: b.email || '',
-          quantityDiscount: b.quantityDiscount || null,
-          preorder: b.preorder || null,
-          site: b.site || {},
-        },
-        products,
-        delivery: delivery.map(d => ({ state: d.state, fee: d.fee })),
-        online: Boolean(
-          ((await paymentSettingsFor(b.id))?.secretKey &&
-            (await paymentSettingsFor(b.id))?.flwOn !== false) ||
-            ((await paymentSettingsFor(b.id))?.paystackSecret &&
-              (await paymentSettingsFor(b.id))?.paystackOn !== false)
-        ),
-        methods: await paymentMethodsFor(b),
-        deliveryAtCheckout: b.deliveryPaidAtCheckout !== false,
-      });
+      return json(await buildPublicStorePayload(b, isOwner));
     },
   ],
   'POST /api/business/setup': [
@@ -7385,9 +7392,10 @@ const resolveStoreForRequest = async ({
   const resolvedSlug = cleanSlug || hostSubSlug;
   let b: RecordData | undefined;
   if (resolvedSlug) {
-    b = await firstOf(`bs_${hash(resolvedSlug)}`);
-    if (!b && hostSubSlug) {
-      b = await find('businesses', 'slug', hostSubSlug);
+    const ptr = await firstOf(`bs_${hash(resolvedSlug)}`);
+    b = ptr?.ref ? await firstOf(`b_${ptr.ref}`) : undefined;
+    if (!b) {
+      b = await find('businesses', 'slug', resolvedSlug);
     }
   } else if (normHost && !isPlatformRootHost(normHost)) {
     const ptr = await firstOf(`dm_${hash(normHost)}`);
@@ -7416,11 +7424,22 @@ export const resolveBootStoreForRequest = async ({
   try {
     const { b, normHost } = await resolveStoreForRequest({ slug, host });
     if (b && b.slug) {
+      const live = isLive(b);
+      let initialData: RecordData | null = null;
+      if (live) {
+        const full = await buildPublicStorePayload(b, false);
+        if (JSON.stringify(full).length <= 1_500_000) {
+          initialData = full;
+        } else {
+          initialData = { ...full, products: [] };
+        }
+      }
       return {
         host: normHost,
         slug: String(b.slug),
         customDomain: String(b.customDomain || normHost || ''),
-        live: isLive(b),
+        live,
+        initialData,
       };
     }
   } catch {

@@ -107,6 +107,45 @@ const escXml = value =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
 
+const renderBootPrepaintHtml = bootStore => {
+  if (!bootStore) return '';
+  if (!bootStore.live || !bootStore.initialData?.business) {
+    return '<style>html,body{margin:0;background:#f8f5ed;}</style><div style="min-height:100vh;background:#f8f5ed"></div>';
+  }
+  const biz = bootStore.initialData.business;
+  const site = biz.site && typeof biz.site === 'object' ? biz.site : {};
+  const products = Array.isArray(bootStore.initialData.products)
+    ? bootStore.initialData.products
+    : [];
+  const rawHero =
+    site.heroImage || (products.find(p => p && p.image) || {}).image || '';
+  const heroUrl =
+    typeof rawHero === 'string' && /^https?:\/\//i.test(rawHero) ? rawHero : '';
+  const brandName = escHtml(biz.name || 'Store');
+  const tagline = escHtml(biz.tagline || site.headline || '');
+  const accentRaw = String(site.accent || '').trim();
+  const accent = /^#[0-9a-f]{3,8}$/i.test(accentRaw) ? accentRaw : '#0c604d';
+  return [
+    `<style>html,body{margin:0;background:#0d0f12;}`,
+    `.amf-boot-cover{position:relative;min-height:100vh;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#0d0f12;color:#fff;padding:24px;box-sizing:border-box;font-family:'DM Sans',system-ui,-apple-system,sans-serif;text-align:center;}`,
+    `.amf-boot-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.34;}`,
+    `.amf-boot-shade{position:absolute;inset:0;background:radial-gradient(circle at 50% 45%,rgba(13,15,18,.28),rgba(13,15,18,.82));}`,
+    `.amf-boot-inner{position:relative;z-index:1;max-width:600px;display:grid;gap:16px;justify-items:center;}`,
+    `.amf-boot-brand{font-family:'Playfair Display',Georgia,serif;font-size:clamp(32px,7vw,62px);font-weight:700;line-height:1.05;letter-spacing:-.02em;color:#fff;}`,
+    `.amf-boot-tag{margin:0;max-width:480px;color:rgba(255,255,255,.88);font-size:17px;line-height:1.6;}`,
+    `.amf-boot-cta{display:inline-flex;align-items:center;gap:8px;margin-top:6px;padding:15px 30px;border-radius:999px;background:${escHtml(accent)};color:#fff;font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;}`,
+    `</style>`,
+    `<section class="amf-boot-cover" aria-label="Welcome to ${brandName}">`,
+    heroUrl ? `<img src="${escHtml(heroUrl)}" alt="" decoding="async" />` : '',
+    `<div class="amf-boot-shade"></div>`,
+    `<div class="amf-boot-inner">`,
+    `<span class="amf-boot-brand">${brandName}</span>`,
+    tagline ? `<p class="amf-boot-tag">${tagline}</p>` : '',
+    `<span class="amf-boot-cta">ENTER STORE &rarr;</span>`,
+    `</div></section>`,
+  ].join('');
+};
+
 const applySeoToHtml = (html, meta) => {
   if (!meta) return html;
   const title = escHtml(meta.title);
@@ -207,6 +246,13 @@ const tryServeStatic = async (req, res, url) => {
       /<\/head>/i,
       `    <script>window.__AMF_BOOT_STORE__=${safeBootJson};</script>\n  </head>`
     );
+    const bootPrepaint = renderBootPrepaintHtml(bootStore);
+    if (bootPrepaint) {
+      html = html.replace(
+        /<div\s+id=["']root["']\s*><\/div>/i,
+        () => `<div id="root">${bootPrepaint}</div>`
+      );
+    }
   }
   res.writeHead(200, {
     'content-type': 'text/html; charset=utf-8',

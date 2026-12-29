@@ -724,8 +724,12 @@ export default function NewStorefront({
   demo = null,
   onUseDesign,
   previewDesign = null,
+  bootData = null,
+  bootUnavailable = false,
 }) {
-  const [data, setData] = useState(null);
+  const matchedBootData =
+    !demo && bootData?.business?.slug === slug ? bootData : null;
+  const [data, setData] = useState(() => demo || matchedBootData);
   const [method, setMethod] = useState('');
   const [spot, setSpot] = useState(0);
   const [shown, setShown] = useState(12);
@@ -744,7 +748,9 @@ export default function NewStorefront({
       return false;
     }
   });
-  const [unavailable, setUnavailable] = useState(false);
+  const [unavailable, setUnavailable] = useState(() =>
+    !demo && bootUnavailable ? 'This store is not live yet.' : false
+  );
   const [view, setView] = useState('shop');
   const [menu, setMenu] = useState(false);
   const [search, setSearch] = useState(false);
@@ -790,12 +796,21 @@ export default function NewStorefront({
   const [checkingOrderStatus, setCheckingOrderStatus] = useState(false);
 
   useEffect(() => {
-    setUnavailable(false);
-    setData(null);
     if (demo) {
+      setUnavailable(false);
       setData(demo);
       return;
     }
+    if (bootUnavailable && !(isOwner && token)) {
+      setUnavailable('This store is not live yet.');
+      return;
+    }
+    setUnavailable(false);
+    const hasBootForSlug = Boolean(bootData && bootData.business?.slug === slug);
+    setData(curr => {
+      if (curr?.business?.slug === slug) return curr;
+      return hasBootForSlug ? bootData : null;
+    });
     fetch('api/store/' + encodeURIComponent(slug), {
       headers: isOwner && token ? { authorization: 'Bearer ' + token } : {},
     })
@@ -809,13 +824,17 @@ export default function NewStorefront({
                 Promise.reject(out.error || 'This store could not be opened.')
               )
       )
-      .then(setData)
-      .catch(message =>
+      .then(fresh => {
+        setUnavailable(false);
+        setData(fresh);
+      })
+      .catch(message => {
+        if (hasBootForSlug) return;
         setUnavailable(
           typeof message === 'string' ? message : 'This store could not be opened.'
-        )
-      );
-  }, [slug, isOwner, token]);
+        );
+      });
+  }, [slug, isOwner, token, demo, bootUnavailable]);
   useEffect(() => {
     if (entered) return undefined;
     const timer = setInterval(() => setSpot(i => i + 1), 3200);
