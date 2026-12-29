@@ -45,7 +45,7 @@ registerHooks({
 });
 
 const backendUrl = pathToFileURL(path.resolve(rootDir, 'backend', 'index.ts')).href;
-const { handler, publicSitemapUrls, seoMetaForRequest } = await import(backendUrl);
+const { handler, publicSitemapUrls, seoMetaForRequest, resolveBootStoreForRequest } = await import(backendUrl);
 
 const PORT = Number(
   process.env.PORT || process.env.AMF_API_PORT || process.env.MILE_API_PORT || 3001
@@ -183,13 +183,30 @@ const tryServeStatic = async (req, res, url) => {
   if (pathname.startsWith('/assets/')) return false;
 
   let html = await fsp.readFile(DIST_INDEX, 'utf8');
-  if (typeof seoMetaForRequest === 'function') {
-    const meta = await seoMetaForRequest({
-      slug: url.searchParams.get('store') || '',
-      host: url.searchParams.get('domain') || url.hostname || '',
-      origin: url.origin,
-    }).catch(() => null);
-    html = applySeoToHtml(html, meta);
+  const reqSlug = url.searchParams.get('store') || '';
+  const reqHost = url.searchParams.get('domain') || url.hostname || '';
+  const [meta, bootStore] = await Promise.all([
+    typeof seoMetaForRequest === 'function'
+      ? seoMetaForRequest({
+          slug: reqSlug,
+          host: reqHost,
+          origin: url.origin,
+        }).catch(() => null)
+      : Promise.resolve(null),
+    typeof resolveBootStoreForRequest === 'function'
+      ? resolveBootStoreForRequest({
+          slug: reqSlug,
+          host: reqHost,
+        }).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  if (meta) html = applySeoToHtml(html, meta);
+  if (bootStore) {
+    const safeBootJson = JSON.stringify(bootStore).replace(/</g, '\\u003c');
+    html = html.replace(
+      /<\/head>/i,
+      `    <script>window.__AMF_BOOT_STORE__=${safeBootJson};</script>\n  </head>`
+    );
   }
   res.writeHead(200, {
     'content-type': 'text/html; charset=utf-8',

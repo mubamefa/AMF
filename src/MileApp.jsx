@@ -10153,16 +10153,45 @@ function APIApp() {
   const queryDomain0 = qs0.get('domain') || '';
   const queryStore0 = qs0.get('store') || '';
   const subSlug0 = !queryStore0 && !queryDomain0 ? subdomainSlugFromHost(host0) : '';
+  const normHost0 = String(queryDomain0 || host0 || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^www\./, '');
+  const rawBoot0 = typeof window !== 'undefined' ? window.__AMF_BOOT_STORE__ : null;
+  const bootStore0 =
+    rawBoot0 &&
+    rawBoot0.slug &&
+    (!rawBoot0.host ||
+      String(rawBoot0.host).trim().toLowerCase().replace(/^www\./, '') === normHost0)
+      ? rawBoot0
+      : null;
+  const bootSlug0 = !queryStore0 && !subSlug0 && bootStore0?.slug ? String(bootStore0.slug) : '';
+  const needsDomainLookup0 =
+    qs0.get('admin') !== '1' &&
+    window.location.hash !== '#admin' &&
+    !queryStore0 &&
+    !subSlug0 &&
+    !bootSlug0 &&
+    Boolean(queryDomain0 || (!isPlatformHost0 && host0));
 
-  const [hostSlug, setHostSlug] = useState(subSlug0);
+  const [hostSlug, setHostSlug] = useState(subSlug0 || bootSlug0);
   const [hostDomainError, setHostDomainError] = useState('');
   const [customHostDomain, setCustomHostDomain] = useState(() =>
-    queryDomain0 ? queryDomain0 : subSlug0 ? host0 : !isPlatformHost0 ? host0 : ''
+    queryDomain0
+      ? queryDomain0
+      : bootStore0?.customDomain
+        ? String(bootStore0.customDomain)
+        : subSlug0
+          ? host0
+          : !isPlatformHost0
+            ? host0
+            : ''
   );
   const [route, setRoute] = useState(() => {
-      if (queryStore0 || subSlug0) return 'public-store';
+      if (queryStore0 || subSlug0 || bootSlug0) return 'public-store';
       if (qs0.get('admin') === '1' || window.location.hash === '#admin')
         return 'platform-admin';
+      if (needsDomainLookup0) return 'resolving-domain';
       return 'home';
     }),
     [, setPricingVersion] = useState(0),
@@ -10180,7 +10209,13 @@ function APIApp() {
     new URLSearchParams(window.location.search).get('store') || hostSlug;
   useEffect(() => {
     const qs = new URLSearchParams(window.location.search);
-    if (qs.get('store') || qs.get('admin') === '1' || window.location.hash === '#admin') return;
+    if (
+      qs.get('store') ||
+      qs.get('admin') === '1' ||
+      window.location.hash === '#admin' ||
+      bootSlug0
+    )
+      return;
     const explicitDomain = qs.get('domain');
     const host = explicitDomain || window.location.hostname;
     const isPlat = isPlatformHostname(host);
@@ -10468,7 +10503,9 @@ function APIApp() {
         setAuth({ token: t, expiresAt: exp, ...out });
         setTemplate(out.business?.template || 'fashion-clothing-editorial');
         setRoute(current =>
-          ['public-store', 'domain-error', 'platform-admin'].includes(current)
+          ['public-store', 'resolving-domain', 'domain-error', 'platform-admin'].includes(
+            current
+          )
             ? current
             : !out.business
               ? 'home'
@@ -10635,6 +10672,8 @@ function APIApp() {
           setSelected={setSelected}
         />
       )
+    ) : route === 'resolving-domain' ? (
+      <main className='mile-store' aria-busy='true' />
     ) : route === 'domain-error' ? (
       <main className='mile-store'>
         <section className='mile-empty'>
@@ -10702,6 +10741,7 @@ function APIApp() {
         'onboarding',
         'platform-admin',
         'public-store',
+        'resolving-domain',
         'domain-error',
         'templates',
       ].includes(route) && (

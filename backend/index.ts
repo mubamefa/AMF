@@ -7363,6 +7363,72 @@ export const publicSitemapUrls = async (originInput: string) => {
   return urls;
 };
 
+const isPlatformRootHost = (host: string) =>
+  !host ||
+  host === 'localhost' ||
+  host === '127.0.0.1' ||
+  host === PLATFORM_ROOT_DOMAIN ||
+  host.endsWith('.onrender.com') ||
+  host.endsWith('.devtunnels.ms') ||
+  host.endsWith('appdeploy.ai');
+
+const resolveStoreForRequest = async ({
+  slug,
+  host,
+}: {
+  slug?: string;
+  host?: string;
+}): Promise<{ b?: RecordData; normHost: string; cleanSlug: string }> => {
+  const cleanSlug = clean(slug, 120).toLowerCase();
+  const normHost = normalizeDomainName(host);
+  const hostSubSlug = !cleanSlug && normHost ? subdomainSlugOf(normHost) : '';
+  const resolvedSlug = cleanSlug || hostSubSlug;
+  let b: RecordData | undefined;
+  if (resolvedSlug) {
+    b = await firstOf(`bs_${hash(resolvedSlug)}`);
+    if (!b && hostSubSlug) {
+      b = await find('businesses', 'slug', hostSubSlug);
+    }
+  } else if (normHost && !isPlatformRootHost(normHost)) {
+    const ptr = await firstOf(`dm_${hash(normHost)}`);
+    if (ptr) b = await firstOf(`b_${ptr.ref}`);
+    if (!b) {
+      const orders = await listAllDomainOrders(300);
+      const matchOrder = orders.find(
+        o => normalizeDomainName(o.domain) === normHost && o.status === 'active'
+      );
+      if (matchOrder) {
+        b = await getById(String(matchOrder.businessId));
+        if (b) await setIndex(`dm_${hash(normHost)}`, String(b.businessKey));
+      }
+    }
+  }
+  return { b, normHost, cleanSlug };
+};
+
+export const resolveBootStoreForRequest = async ({
+  slug,
+  host,
+}: {
+  slug?: string;
+  host?: string;
+}) => {
+  try {
+    const { b, normHost } = await resolveStoreForRequest({ slug, host });
+    if (b && b.slug) {
+      return {
+        host: normHost,
+        slug: String(b.slug),
+        customDomain: String(b.customDomain || normHost || ''),
+        live: isLive(b),
+      };
+    }
+  } catch {
+    // ignore and let client resolve via API
+  }
+  return null;
+};
+
 export const seoMetaForRequest = async ({
   slug,
   host,
@@ -7374,19 +7440,7 @@ export const seoMetaForRequest = async ({
 }) => {
   const baseOrigin = String(origin || SITE).replace(/\/+$/, '');
   try {
-    let b: RecordData | undefined;
-    const cleanSlug = clean(slug, 120).toLowerCase();
-    const hostSubSlug = !cleanSlug && host ? subdomainSlugOf(host) : '';
-    const resolvedSlug = cleanSlug || hostSubSlug;
-    if (resolvedSlug) {
-      b = await firstOf(`bs_${hash(resolvedSlug)}`);
-    } else if (host) {
-      const normHost = normalizeDomainName(host);
-      if (normHost) {
-        const ptr = await firstOf(`dm_${hash(normHost)}`);
-        if (ptr) b = await firstOf(`b_${ptr.ref}`);
-      }
-    }
+    const { b, cleanSlug } = await resolveStoreForRequest({ slug, host });
     if (b && isLive(b)) {
       const siteCfg = (b.site && typeof b.site === 'object' ? b.site : {}) as RecordData;
       const name = String(b.name || 'AMF Store').trim();
