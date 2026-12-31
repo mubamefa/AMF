@@ -850,10 +850,13 @@ export default function NewStorefront({
       data.business.site && typeof data.business.site === 'object'
         ? data.business.site
         : {};
+    const shortTag = String(data.business.tagline || siteCfg.headline || '').replace(/\s+/g, ' ').trim();
     const storeDesc =
-      String(data.business.tagline || siteCfg.headline || data.business.description || '').trim() ||
+      String(data.business.description || siteCfg.about || shortTag || '').replace(/\s+/g, ' ').trim() ||
       `Shop ${storeName} online — fast checkout, WhatsApp ordering, and delivery across Nigeria.`;
-    document.title = `${storeName} — Online Store | AMF for Business`;
+    document.title = shortTag
+      ? `${storeName} — ${shortTag.slice(0, 70)}`
+      : `${storeName} — Official Online Store`;
     if (metaDesc?.setAttribute) metaDesc.setAttribute('content', storeDesc.slice(0, 160));
     return () => {
       document.title = prev;

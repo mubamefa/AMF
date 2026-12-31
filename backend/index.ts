@@ -7349,20 +7349,19 @@ export const publicSitemapUrls = async (originInput: string) => {
   } catch {
     originHost = '';
   }
-  const hostSlug = subdomainSlugOf(originHost);
-  if (hostSlug) {
-    const subBiz = await find('businesses', 'slug', hostSlug).catch(() => undefined);
-    if (subBiz && isLive(subBiz)) {
-      const lastmod = String(subBiz.updatedAt || '').slice(0, 10);
-      return [
-        {
-          loc: `${baseOrigin}/`,
-          ...(lastmod && /^\d{4}-\d{2}-\d{2}$/.test(lastmod) ? { lastmod } : {}),
-          changefreq: 'daily',
-          priority: '1.0',
-        },
-      ];
-    }
+  const { b: hostBiz } = await resolveStoreForRequest({ host: originHost }).catch(
+    () => ({ b: undefined })
+  );
+  if (hostBiz && isLive(hostBiz)) {
+    const lastmod = String(hostBiz.updatedAt || '').slice(0, 10);
+    return [
+      {
+        loc: `${baseOrigin}/`,
+        ...(lastmod && /^\d{4}-\d{2}-\d{2}$/.test(lastmod) ? { lastmod } : {}),
+        changefreq: 'daily',
+        priority: '1.0',
+      },
+    ];
   }
   const urls: Array<{ loc: string; lastmod?: string; changefreq: string; priority: string }> = [
     { loc: `${baseOrigin}/`, changefreq: 'daily', priority: '1.0' },
@@ -7463,27 +7462,55 @@ export const seoMetaForRequest = async ({
     if (b && isLive(b)) {
       const siteCfg = (b.site && typeof b.site === 'object' ? b.site : {}) as RecordData;
       const name = String(b.name || 'AMF Store').trim();
-      const headline = String(b.tagline || siteCfg.headline || b.description || '').trim();
+      const shortTag = String(b.tagline || siteCfg.headline || '').replace(/\s+/g, ' ').trim();
+      const longCopy = String(b.description || siteCfg.about || shortTag || '')
+        .replace(/\s+/g, ' ')
+        .trim();
       const desc =
-        headline ||
+        longCopy ||
         `Shop ${name} online — fast checkout, WhatsApp ordering, and delivery across Nigeria.`;
       const canonical = cleanSlug
         ? `${baseOrigin}/?store=${encodeURIComponent(String(b.slug || cleanSlug))}`
         : `${baseOrigin}/`;
+      const img =
+        typeof siteCfg.heroImage === 'string' && siteCfg.heroImage.startsWith('http')
+          ? siteCfg.heroImage
+          : '';
+      const sameAs = [siteCfg.instagram, siteCfg.facebook]
+        .map(v => String(v || '').trim())
+        .filter(v => /^https?:\/\//i.test(v));
+      const cleanTitle = shortTag
+        ? `${name} — ${shortTag.slice(0, 70)}`
+        : `${name} — Official Online Store`;
       return {
-        title: `${name} — Online Store | AMF for Business`,
+        siteName: name,
+        title: cleanTitle,
         description: desc.slice(0, 160),
         canonical,
-        image: typeof siteCfg.heroImage === 'string' && siteCfg.heroImage.startsWith('http') ? siteCfg.heroImage : '',
+        image: img,
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'Store',
+          name,
+          url: canonical,
+          description: desc.slice(0, 300),
+          ...(b.category ? { additionalType: String(b.category) } : {}),
+          ...(b.phone ? { telephone: String(b.phone) } : {}),
+          ...(b.email ? { email: String(b.email) } : {}),
+          ...(img ? { image: img } : {}),
+          ...(sameAs.length ? { sameAs } : {}),
+        },
       };
     }
   } catch {
     // fall through to platform default
   }
   return {
+    siteName: 'AMF for Business',
     title: DEFAULT_SEO_TITLE,
     description: DEFAULT_SEO_DESC,
     canonical: `${baseOrigin}/`,
     image: '',
+    jsonLd: null,
   };
 };

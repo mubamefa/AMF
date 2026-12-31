@@ -125,29 +125,43 @@ const renderBootPrepaintHtml = bootStore => {
   const tagline = escHtml(biz.tagline || site.headline || '');
   const accentRaw = String(site.accent || '').trim();
   const accent = /^#[0-9a-f]{3,8}$/i.test(accentRaw) ? accentRaw : '#0c604d';
+  const aboutText = escHtml(String(site.about || biz.description || '').trim());
+  const catalogItems = products
+    .slice(0, 24)
+    .map(p => {
+      const pName = escHtml(p?.name || '');
+      const pDesc = escHtml(String(p?.description || '').trim());
+      return pName ? `<li><b>${pName}</b>${pDesc ? ` — ${pDesc}` : ''}</li>` : '';
+    })
+    .filter(Boolean)
+    .join('');
   return [
     `<style>html,body{margin:0;background:#0d0f12;}`,
     `.amf-boot-cover{position:relative;min-height:100vh;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#0d0f12;color:#fff;padding:24px;box-sizing:border-box;font-family:'DM Sans',system-ui,-apple-system,sans-serif;text-align:center;}`,
     `.amf-boot-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.34;}`,
     `.amf-boot-shade{position:absolute;inset:0;background:radial-gradient(circle at 50% 45%,rgba(13,15,18,.28),rgba(13,15,18,.82));}`,
     `.amf-boot-inner{position:relative;z-index:1;max-width:600px;display:grid;gap:16px;justify-items:center;}`,
-    `.amf-boot-brand{font-family:'Playfair Display',Georgia,serif;font-size:clamp(32px,7vw,62px);font-weight:700;line-height:1.05;letter-spacing:-.02em;color:#fff;}`,
+    `.amf-boot-brand{margin:0;font-family:'Playfair Display',Georgia,serif;font-size:clamp(32px,7vw,62px);font-weight:700;line-height:1.05;letter-spacing:-.02em;color:#fff;}`,
     `.amf-boot-tag{margin:0;max-width:480px;color:rgba(255,255,255,.88);font-size:17px;line-height:1.6;}`,
     `.amf-boot-cta{display:inline-flex;align-items:center;gap:8px;margin-top:6px;padding:15px 30px;border-radius:999px;background:${escHtml(accent)};color:#fff;font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;}`,
     `</style>`,
     `<section class="amf-boot-cover" aria-label="Welcome to ${brandName}">`,
-    heroUrl ? `<img src="${escHtml(heroUrl)}" alt="" decoding="async" />` : '',
+    heroUrl ? `<img src="${escHtml(heroUrl)}" alt="${brandName}" decoding="async" />` : '',
     `<div class="amf-boot-shade"></div>`,
     `<div class="amf-boot-inner">`,
-    `<span class="amf-boot-brand">${brandName}</span>`,
+    `<h1 class="amf-boot-brand">${brandName}</h1>`,
     tagline ? `<p class="amf-boot-tag">${tagline}</p>` : '',
     `<span class="amf-boot-cta">ENTER STORE &rarr;</span>`,
     `</div></section>`,
+    aboutText || catalogItems
+      ? `<noscript><section style="max-width:800px;margin:24px auto;padding:20px;font-family:sans-serif;">${aboutText ? `<p>${aboutText}</p>` : ''}${catalogItems ? `<ul>${catalogItems}</ul>` : ''}</section></noscript>`
+      : '',
   ].join('');
 };
 
 const applySeoToHtml = (html, meta) => {
   if (!meta) return html;
+  const siteName = escHtml(meta.siteName || 'AMF for Business');
   const title = escHtml(meta.title);
   const desc = escHtml(meta.description);
   const canonical = escHtml(meta.canonical);
@@ -160,6 +174,10 @@ const applySeoToHtml = (html, meta) => {
     .replace(
       /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
       `<link rel="canonical" href="${canonical}" />`
+    )
+    .replace(
+      /<meta\s+property="og:site_name"\s+content="[^"]*"\s*\/?>/i,
+      `<meta property="og:site_name" content="${siteName}" />`
     )
     .replace(
       /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
@@ -181,6 +199,13 @@ const applySeoToHtml = (html, meta) => {
       /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
       `<meta name="twitter:description" content="${desc}" />`
     );
+  if (meta.jsonLd) {
+    const safeLd = JSON.stringify(meta.jsonLd).replace(/</g, '\\u003c');
+    out = out.replace(
+      /<script\s+type="application\/ld\+json">[\s\S]*?<\/script>/i,
+      () => `<script type="application/ld+json">${safeLd}</script>`
+    );
+  }
   if (meta.image) {
     const imgTag = `<meta property="og:image" content="${escHtml(meta.image)}" />\n    <meta name="twitter:image" content="${escHtml(meta.image)}" />`;
     out = out.replace('</head>', `    ${imgTag}\n  </head>`);
